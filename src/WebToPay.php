@@ -22,7 +22,7 @@ declare(strict_types=1);
  * @package    WebToPay
  * @author     EVP International
  * @license    http://www.gnu.org/licenses/lgpl.html
- * @version    3.1.5
+ * @version    4.0.0
  * @link       http://www.webtopay.com/
  */
 
