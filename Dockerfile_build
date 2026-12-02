@@ -1,5 +1,8 @@
 FROM php:7.4-fpm-buster
 
+RUN printf 'deb http://archive.debian.org/debian buster main\ndeb http://archive.debian.org/debian-security buster/updates main\n' > /etc/apt/sources.list \
+    && printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99archive
+
 RUN groupmod -g 1000 www-data && usermod -u 1000 -g 1000 www-data
 
 ADD https://github.com/mlocati/docker-php-extension-installer/releases/download/2.1.2/install-php-extensions /usr/local/bin/
