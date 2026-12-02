@@ -17,6 +17,8 @@ class WebToPay_Routes
 
     public const ROUTE_SMS_ANSWER = 'smsAnswer';
 
+    public const ROUTE_CALLBACK_SIGNING_KEYS = 'callbackSigningKeys';
+
     protected const ENV_VAR_PUBLIC_KEY = 'PUBLIC_KEY';
 
     protected const ENV_VAR_PAYMENT = 'PAYMENT';
@@ -25,11 +27,14 @@ class WebToPay_Routes
 
     protected const ENV_VAR_SMS_ANSWER = 'SMS_ANSWER';
 
+    protected const ENV_VAR_CALLBACK_SIGNING_KEYS = 'CALLBACK_SIGNING_KEYS';
+
     protected const ROUTES_TO_ENV_VARS_MAP = [
         self::ROUTE_PUBLIC_KEY => self::ENV_VAR_PUBLIC_KEY,
         self::ROUTE_PAYMENT => self::ENV_VAR_PAYMENT,
         self::ROUTE_PAYMENT_METHOD_LIST => self::ENV_VAR_PAYMENT_METHOD_LIST,
         self::ROUTE_SMS_ANSWER => self::ENV_VAR_SMS_ANSWER,
+        self::ROUTE_CALLBACK_SIGNING_KEYS => self::ENV_VAR_CALLBACK_SIGNING_KEYS,
     ];
 
     protected const ENV_VARS_DEFAULTS = [
@@ -37,6 +42,7 @@ class WebToPay_Routes
         self::ROUTE_PAYMENT => '',
         self::ROUTE_PAYMENT_METHOD_LIST => '',
         self::ROUTE_SMS_ANSWER => '',
+        self::ROUTE_CALLBACK_SIGNING_KEYS => '',
     ];
 
     protected string $envPrefix = WebToPay_Config::PRODUCTION;
@@ -53,6 +59,8 @@ class WebToPay_Routes
     protected string $paymentMethodList;
 
     protected string $smsAnswer;
+
+    protected string $callbackSigningKeys;
 
     private WebToPay_EnvReader $envReader;
 
@@ -91,6 +99,11 @@ class WebToPay_Routes
     public function getSmsAnswerRoute(): string
     {
         return $this->smsAnswer;
+    }
+
+    public function getCallbackSigningKeysRoute(): string
+    {
+        return $this->callbackSigningKeys;
     }
 
     protected function initConfig(): void
