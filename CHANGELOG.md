@@ -1,5 +1,14 @@
 Version history
 ===============
+Version 1.10.0  - 2026-12-02
+
+    * checks the ss4 callback signature once Paysera publishes a key in the callback signing key list
+    * payment requests carry version 4.0.0, so Paysera adds ss4 to their callbacks
+    * a saved callback signing key list can replace the download
+    * keys are fetched only over https, with the server certificate verified
+    * the OpenSSL extension is required to check callbacks
+    * runs on PHP 5.4
+
 Version 1.8.1     - 2023-05-09
 
     * fixed TLS at certificate URLs

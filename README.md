@@ -50,3 +50,34 @@ Demo needs write permissions to folder /var to function properly.
 If you want to test demo online, also change parameters in includes/config.php file to your project's.
 If you are testing offline, demos will still work, but paysera.com will be unable to send callback to your site - 
 you can login to your account and copy-and-paste the callback link in your browser in that case.
+
+Callback signatures
+-------------------
+
+Version 1.10.0 keeps the 1.6 calls and runs on PHP 5.4 and later. It checks the `ss4` signature of a callback
+once Paysera publishes a key at https://www.paysera.com/download/callback-signing-keys.json
+(sandbox: https://sandbox.paysera.com/download/callback-signing-keys.json).
+Then a callback without a valid `ss4` is refused, and `ss1` and `ss2` are not checked.
+While the list is empty, `ss2` is checked with https://www.paysera.com/download/public.key as before.
+A key list that cannot be read is an error; the library never falls back to the old signatures then.
+
+Payment requests from this version carry version 4.0.0, so Paysera adds `ss4` to their callbacks.
+Before you deploy it, set your project to security version 4.0 in Paysera.
+Then callbacks of payments made before the upgrade also carry `ss4`.
+
+`ss4` is the output of OpenSSL `openssl_sign` over the `data` field, in standard base64 with `+` replaced by `-`,
+`/` by `_` and the `=` padding kept: PKCS#1 v1.5 for RS256/RS384/RS512, DER-encoded ECDSA for ES256/ES384.
+PHP before 7.1 cannot report the curve of an EC key, so there ES256/ES384 keys are refused.
+
+Keys are fetched only over https with the server certificate verified. The library uses the CA bundle named by
+`openssl.cafile`, else the OpenSSL default, else /etc/ssl/certs/ca-certificates.crt, /etc/pki/tls/certs/ca-bundle.crt
+or /etc/ssl/cert.pem. A key URL with `http://` is refused.
+
+If your server cannot reach www.paysera.com over https, save the key list once:
+download https://www.paysera.com/download/callback-signing-keys.json on another computer and put it next to the
+WebToPay.php file you include, as `callback-signing-keys.json` (sandbox: `callback-signing-keys-sandbox.json`).
+With `src/includes.php` the place is the `src` folder. A factory can name another file:
+`new WebToPay_Factory(array('projectId' => ..., 'callbackSigningKeysFile' => '/path/keys.json'))`.
+The saved file is used instead of the download and must hold at least one key.
+When Paysera announces a new key, save the list again before Paysera starts signing with it:
+a callback signed by a key that is not in your file is refused.

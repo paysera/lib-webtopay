@@ -1,0 +1,9 @@
+{
+    "keys": [
+        {
+            "kid": "test-rs256",
+            "alg": "RS256",
+            "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA24Jk0a52FpxsPkWjZhYM\np2SZ0lsDj8KWYoJSQ3cYbgVlIBh+Uz+iUh060ull1zo20icMTRlLR9q1ETllqSNU\n4GURSwbbld7j3AAiEXL12tF/uP4WSN4trd4wgN9O8kOrFT2HIY1X+3HghOphyEK7\ngRU7adAo64A/qya6lbcmJtln+uXLRkBjGnZ/+q4DX3/8Z0hNV3xhkt3AYmbX5jrc\nIHwi58BnH1gpFn18g9GSSc/3r34cihABmSFhdvl9yI2EW5+tJBAyBgAeAJiahM0I\npslus0VZyc6Nr7Wt9bjOdqzaNSWY1aTWV15GiBVluqHHok4CBBCIo/06CymnHIHr\nALS6kK8+ay2kxO9/bFuUxfPgcA4zJlppcTLl7v/WmP+pY6hm6PQ84gl80PXUZXus\nuB+a3bb7w9NQuf+Bqbigs8sQcAJ/L2PgSRGwQQxocvn98uebVzJ4KO9f2lVL/pRk\nlLW2VPvjTngapnyb7ysaWTCHnc/6QXZQAiTplJg3LoHVAgMBAAE=\n-----END PUBLIC KEY-----"
+        }
+    ]
+}
