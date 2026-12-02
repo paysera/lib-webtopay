@@ -53,3 +53,16 @@ Testing
 =======
 
     $ bash run_tests.sh
+
+Callback signatures
+-------------------
+
+From version 4.0.0 the library checks the `ss4` signature of a callback once Paysera publishes a key at
+https://www.paysera.com/download/callback-signing-keys.json (sandbox: https://sandbox.paysera.com/download/callback-signing-keys.json).
+Then a callback without a valid `ss4` is refused, and `ss1`, `ss2` and `ss3` are not checked.
+
+Before you deploy 4.0.0, set your project to security version 4.0 in Paysera.
+Then callbacks of payments made before the upgrade also carry `ss4`.
+
+The key list URL can be overridden like the other routes: the `callbackSigningKeys` route or the
+`PRODUCTION_CALLBACK_SIGNING_KEYS` / `SANDBOX_CALLBACK_SIGNING_KEYS` environment variables.

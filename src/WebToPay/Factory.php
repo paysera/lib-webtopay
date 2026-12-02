@@ -197,28 +197,27 @@ class WebToPay_Factory
     }
 
     /**
-     * Creates or gets signer instance. Chooses SS2 signer if openssl functions are available, SS1 in other case
-     *
      * @throws WebToPay_Exception_Configuration
      * @throws WebToPayException
      */
     protected function getSigner(): WebToPay_Sign_SignCheckerInterface
     {
         if ($this->signer === null) {
-            if (WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
-                $webClient = $this->getWebClient();
+            if (!WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
+                throw new WebToPay_Exception_Configuration('The OpenSSL extension is required to check callback signatures');
+            }
+
+            $webClient = $this->getWebClient();
+            $this->signer = WebToPay_Sign_SS4SignChecker::createFromKeyList(
+                $webClient->get($this->getUrlBuilder()->buildForCallbackSigningKeys()),
+                $this->getUtil()
+            );
+            if ($this->signer === null) {
                 $publicKey = $webClient->get($this->getUrlBuilder()->buildForPublicKey());
                 if (!$publicKey) {
                     throw new WebToPayException('Cannot download public key from WebToPay website');
                 }
                 $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
-            } else {
-                if ($this->configuration->getPassword() === null) {
-                    throw new WebToPay_Exception_Configuration(
-                        'You have to provide project password if OpenSSL is unavailable'
-                    );
-                }
-                $this->signer = new WebToPay_Sign_SS1SignChecker($this->configuration->getPassword());
             }
         }
 
