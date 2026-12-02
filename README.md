@@ -64,5 +64,8 @@ Then a callback without a valid `ss4` is refused, and `ss1`, `ss2` and `ss3` are
 Before you deploy 4.0.0, set your project to security version 4.0 in Paysera.
 Then callbacks of payments made before the upgrade also carry `ss4`.
 
+`ss4` is the base64url (`-` and `_`) output of OpenSSL `openssl_sign` over the `data` field: PKCS#1 v1.5 for RS256/RS384/RS512, DER-encoded ECDSA for ES256/ES384 (not the JOSE R||S form).
+Callbacks with encrypted `data` (no signature fields) are still checked by decrypting with the project password.
+
 The key list URL can be overridden like the other routes: the `callbackSigningKeys` route or the
 `PRODUCTION_CALLBACK_SIGNING_KEYS` / `SANDBOX_CALLBACK_SIGNING_KEYS` environment variables.
