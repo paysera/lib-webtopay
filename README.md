@@ -61,8 +61,14 @@ From version 4.0.0 the library checks the `ss4` signature of a callback once Pay
 https://www.paysera.com/download/callback-signing-keys.json (sandbox: https://sandbox.paysera.com/download/callback-signing-keys.json).
 Then a callback without a valid `ss4` is refused, and `ss1`, `ss2` and `ss3` are not checked.
 
-Before you deploy 4.0.0, set your project to security version 4.0 in Paysera.
-Then callbacks of payments made before the upgrade also carry `ss4`.
+Paysera switches your project to `ss4` automatically on the first payment request that this library sends with version 4.0.0 (a signed request that is not a test payment).
+From then on, every callback of the project carries `ss4`, including callbacks for payments made before the upgrade and for refunds.
+If a callback was refused before that request, Paysera sends it again with `ss4` at its next retry.
+Retries take place 1 hour, 3 hours and 1 day after the callback was created.
+If a callback is still refused after its last retry, repeat it from the list of received payments in Paysera.
+
+If this library does not build your payment requests (you use SMS payments only, the payment request API or your own request code),
+set your project to security version 4.0 in Paysera before you deploy 4.0.0.
 
 `ss4` is the output of OpenSSL `openssl_sign` over the `data` field, in standard base64 with `+` replaced by `-`, `/` by `_` and the `=` padding kept, so a decoder must accept padding: PKCS#1 v1.5 for RS256/RS384/RS512, DER-encoded ECDSA for ES256/ES384 (not the JOSE R||S form).
 Callbacks with encrypted `data` (no signature fields) are still checked by decrypting with the project password.
