@@ -3,13 +3,18 @@ FROM php:${PHP_VER}-fpm
 
 RUN groupmod -g 1000 www-data && usermod -u 1000 -g 1000 www-data
 
-RUN pecl install pcov \
-    && docker-php-ext-enable pcov
+# Debian 11 (bullseye, the base of php:7.4 and php:8.0) is out of support: its packages
+# are only on archive.debian.org now, deb.debian.org answers 404 for security updates.
+RUN if grep -q '^VERSION_CODENAME=bullseye' /etc/os-release; then \
+      printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list \
+      && rm -f /etc/apt/sources.list.d/*; \
+    fi
 
 ADD https://github.com/mlocati/docker-php-extension-installer/releases/download/2.1.2/install-php-extensions /usr/local/bin/
 
 RUN chmod +x /usr/local/bin/install-php-extensions
 RUN install-php-extensions \
+      pcov \
       xdebug \
 	  @composer
 
