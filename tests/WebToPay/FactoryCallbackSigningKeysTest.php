@@ -36,6 +36,16 @@ class WebToPay_FactoryCallbackSigningKeysTest_Factory extends WebToPay_Factory {
     }
 }
 
+class WebToPay_FactoryCallbackSigningKeysTest_CaFactory extends WebToPay_Factory {
+
+    /**
+     * @return WebToPay_WebClient
+     */
+    public function exposeWebClient() {
+        return $this->getWebClient();
+    }
+}
+
 class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
 
     const KEY_LIST_URL = 'https://www.paysera.com/download/callback-signing-keys.json';
@@ -104,6 +114,54 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
             $factory->getCallbackValidator();
         });
         $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);
+    }
+
+    public function testKeyListWithKeysAsAnObjectIsRefusedWithoutFallingBackToThePublicKey() {
+        list(, $publicKey) = $this->createRsaKeyPair(2048);
+        $factory = $this->createFactory(array(
+            self::KEY_LIST_URL => '{"keys":{}}',
+            self::PUBLIC_KEY_URL => $publicKey,
+        ));
+
+        $this->assertThrows('WebToPayException', function () use ($factory) {
+            $factory->getCallbackValidator();
+        });
+        $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);
+    }
+
+    public function testEncryptedCallbackIsRefusedWithAnEmptyPasswordWhileAKeyIsPublished() {
+        list(, $publicKey) = $this->createRsaKeyPair(3072);
+        $factory = $this->createFactory(
+            array(self::KEY_LIST_URL => $this->createKeyList('k1', $publicKey)),
+            array('password' => '')
+        );
+        $callback = array('data' => $this->createEncryptedCallbackData(''));
+        $validator = $factory->getCallbackValidator();
+
+        $this->assertThrows('WebToPay_Exception_Configuration', function () use ($validator, $callback) {
+            $validator->validateAndParseData($callback);
+        });
+    }
+
+    public function testSavedKeyListMustBeALocalPath() {
+        foreach (array('https://example.com/keys.json', 'php://filter/resource=/etc/passwd', 'phar://x.phar/keys.json') as $file) {
+            $factory = $this->createFactory(array(), array('callbackSigningKeysFile' => $file));
+
+            $this->assertThrows('WebToPay_Exception_Configuration', function () use ($factory) {
+                $factory->getCallbackValidator();
+            });
+            $this->assertSame(array(), $factory->client->requestedUris);
+        }
+    }
+
+    public function testCaFileOptionIsTriedFirst() {
+        $factory = new WebToPay_FactoryCallbackSigningKeysTest_CaFactory(
+            array('projectId' => '123', 'caFile' => '/srv/ca/paysera.pem')
+        );
+
+        $candidates = $factory->exposeWebClient()->getCaFileCandidates(true);
+
+        $this->assertSame('/srv/ca/paysera.pem', $candidates[0]);
     }
 
     public function testSavedKeyListIsUsedInsteadOfFetching() {
@@ -233,6 +291,23 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         openssl_sign($data, $signature, $privateKey, OPENSSL_ALGO_SHA256);
 
         return array('data' => $data, 'ss4' => $util->encodeSafeUrlBase64($signature), 'ss4_kid' => $keyId);
+    }
+
+    /**
+     * @param string $password
+     *
+     * @return string
+     */
+    private function createEncryptedCallbackData($password) {
+        $util = new WebToPay_Util();
+        $query = 'projectid=123&orderid=1&status=1&amount=100';
+        if (PHP_VERSION_ID < 70100) {
+            return $util->encodeSafeUrlBase64(str_repeat("\0", 12) . $query . str_repeat("\0", 16));
+        }
+        $iv = openssl_random_pseudo_bytes(12);
+        $ciphertext = openssl_encrypt($query, 'aes-256-gcm', $password, OPENSSL_RAW_DATA, $iv, $tag);
+
+        return $util->encodeSafeUrlBase64($iv . $ciphertext . $tag);
     }
 
     /**

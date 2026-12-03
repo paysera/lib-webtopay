@@ -6,6 +6,18 @@
 class WebToPay_WebClient {
 
     /**
+     * @var string|null
+     */
+    protected $caFile;
+
+    /**
+     * @param string|null $caFile
+     */
+    public function __construct($caFile = null) {
+        $this->caFile = $caFile;
+    }
+
+    /**
      * Gets page contents by specified URI. Adds query data if provided to the URI
      * Ignores status code of the response and header fields
      *
@@ -69,6 +81,11 @@ class WebToPay_WebClient {
         if (!is_array($url) || !isset($url['scheme'], $url['host']) || strtolower($url['scheme']) !== 'https') {
             throw new WebToPay_Exception_Configuration('Callback signing keys are fetched only over https: ' . $uri);
         }
+
+        if ($this->usesCurl()) {
+            return $this->getKeyMaterialWithCurl($uri);
+        }
+
         $port = isset($url['port']) ? $url['port'] : 443;
         $path = (isset($url['path']) ? $url['path'] : '/') . (isset($url['query']) ? '?' . $url['query'] : '');
 
@@ -125,6 +142,66 @@ class WebToPay_WebClient {
     }
 
     /**
+     * @param string $uri
+     *
+     * @return array
+     */
+    public function getCurlOptions($uri) {
+        return array(
+            CURLOPT_URL => $uri,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_CONNECTTIMEOUT => 30,
+            CURLOPT_TIMEOUT => 30,
+        );
+    }
+
+    /**
+     * @return boolean
+     */
+    protected function usesCurl() {
+        return PHP_VERSION_ID < 50600 && function_exists('curl_init');
+    }
+
+    /**
+     * @param string $uri
+     *
+     * @return string
+     *
+     * @throws WebToPayException
+     */
+    protected function getKeyMaterialWithCurl($uri) {
+        $error = '';
+        foreach ($this->getCaFileCandidates(true) as $caFile) {
+            $curl = curl_init();
+            curl_setopt_array($curl, $this->getCurlOptions($uri));
+            if ($caFile !== null) {
+                curl_setopt($curl, CURLOPT_CAINFO, $caFile);
+            }
+            $body = curl_exec($curl);
+            $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+            $error = curl_error($curl);
+            curl_close($curl);
+            if ($body === false) {
+                continue;
+            }
+            if ($status !== 200) {
+                throw new WebToPayException(sprintf('Unexpected answer from %s', $uri), WebToPayException::E_INVALID);
+            }
+
+            return trim($body);
+        }
+
+        throw new WebToPayException(
+            sprintf('Cannot connect to %s with a verified certificate: %s', $uri, $error),
+            WebToPayException::E_INVALID
+        );
+    }
+
+    /**
      * @param string $host
      * @param integer $port
      *
@@ -133,7 +210,8 @@ class WebToPay_WebClient {
      * @throws WebToPayException
      */
     protected function connectVerified($host, $port) {
-        foreach ($this->getCaFileCandidates() as $caFile) {
+        $errstr = '';
+        foreach ($this->getCaFileCandidates(PHP_VERSION_ID >= 50600) as $caFile) {
             $fp = @stream_socket_client(
                 'ssl://' . $host . ':' . $port,
                 $errno,
@@ -148,24 +226,47 @@ class WebToPay_WebClient {
         }
 
         throw new WebToPayException(
-            sprintf('Cannot connect to %s with a verified certificate', $host),
+            sprintf('Cannot connect to %s with a verified certificate: %s', $host, $errstr),
             WebToPayException::E_INVALID
         );
     }
 
     /**
+     * @param boolean $withDefaultStore
+     *
      * @return array
      */
-    protected function getCaFileCandidates() {
-        if (PHP_VERSION_ID >= 50600) {
-            return array(null);
+    public function getCaFileCandidates($withDefaultStore) {
+        $candidates = array();
+        if ($this->caFile !== null) {
+            $candidates[] = $this->caFile;
+        }
+        if ($withDefaultStore) {
+            $candidates[] = null;
+        }
+        foreach ($this->getCaBundles() as $bundle) {
+            if (!in_array($bundle, $candidates, true)) {
+                $candidates[] = $bundle;
+            }
         }
 
-        return array_values(array_unique(array_filter(array(
-            ini_get('openssl.cafile'),
+        return $candidates;
+    }
+
+    /**
+     * @return array
+     */
+    protected function getCaBundles() {
+        $bundles = array_filter(array(
+            (string) ini_get('openssl.cafile'),
             '/etc/ssl/certs/ca-certificates.crt',
             '/etc/pki/tls/certs/ca-bundle.crt',
             '/etc/ssl/cert.pem',
-        ))));
+        ), 'strlen');
+        if ((string) ini_get('open_basedir') === '') {
+            $bundles = array_filter($bundles, 'is_readable');
+        }
+
+        return array_values($bundles);
     }
 }

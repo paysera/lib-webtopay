@@ -900,7 +900,14 @@ class WebToPay_Factory {
      */
     protected function getCallbackSigningKeysFile() {
         if (isset($this->configuration['callbackSigningKeysFile'])) {
-            return $this->configuration['callbackSigningKeysFile'];
+            $file = (string) $this->configuration['callbackSigningKeysFile'];
+            if (strpos($file, '://') !== false) {
+                throw new WebToPay_Exception_Configuration(
+                    'The saved callback signing key list must be a local file path: ' . $file
+                );
+            }
+
+            return $file;
         }
 
         return WebToPay::LIBRARY_DIR . (
@@ -932,7 +939,9 @@ class WebToPay_Factory {
      */
     protected function getWebClient() {
         if ($this->webClient === null) {
-            $this->webClient = new WebToPay_WebClient();
+            $this->webClient = new WebToPay_WebClient(
+                isset($this->configuration['caFile']) ? (string) $this->configuration['caFile'] : null
+            );
         }
         return $this->webClient;
     }
@@ -1177,10 +1186,15 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      * @throws WebToPayException
      */
     public static function createFromKeyList($keyListJson, WebToPay_Util $util) {
-        $keyList = is_string($keyListJson) ? json_decode($keyListJson, true) : null;
-        if (!is_array($keyList) || !array_key_exists('keys', $keyList) || !is_array($keyList['keys'])) {
+        if (!function_exists('json_decode')) {
+            throw new WebToPay_Exception_Configuration(
+                'The JSON extension is required to read the callback signing key list'
+            );
+        }
+        if (!self::isKeyListShape($keyListJson)) {
             throw new WebToPayException('Cannot read the callback signing key list');
         }
+        $keyList = json_decode($keyListJson, true);
 
         $keysById = array();
         foreach ($keyList['keys'] as $key) {
@@ -1211,7 +1225,11 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
         }
 
         if (!isset($this->keysById[$request['ss4_kid']])) {
-            throw new WebToPay_Exception_Callback('Unknown callback signing key id: ' . $request['ss4_kid']);
+            throw new WebToPay_Exception_Callback(
+                preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) === 1
+                    ? 'Unknown callback signing key id: ' . $request['ss4_kid']
+                    : 'Malformed callback signing key id'
+            );
         }
         $key = $this->keysById[$request['ss4_kid']];
 
@@ -1244,6 +1262,17 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             'ES256' => array('sha256', 'prime256v1'),
             'ES384' => array('sha384', 'secp384r1'),
         );
+    }
+
+    /**
+     * @param mixed $keyListJson
+     *
+     * @return boolean
+     */
+    protected static function isKeyListShape($keyListJson) {
+        $keyList = is_string($keyListJson) ? json_decode($keyListJson) : null;
+
+        return is_object($keyList) && property_exists($keyList, 'keys') && is_array($keyList->keys);
     }
 
     /**
@@ -1310,14 +1339,61 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             return $details['ec']['curve_name'] === $curve;
         }
 
-        $subjectPublicKeyInfoPrefixes = array(
-            'prime256v1' => '3059301306072a8648ce3d020106082a8648ce3d030107034200',
-            'secp384r1' => '3076301006072a8648ce3d020106052b81040022036200',
+        $curveObjectIds = array(
+            'prime256v1' => '06082a8648ce3d030107',
+            'secp384r1' => '06052b81040022',
         );
-        $der = base64_decode(preg_replace('/-----[^-]+-----|\s/', '', $details['key']));
+        $algorithm = $this->readSubjectPublicKeyAlgorithm(
+            (string) base64_decode(preg_replace('/-----[^-]+-----|\s/', '', $details['key']))
+        );
 
-        return isset($subjectPublicKeyInfoPrefixes[$curve])
-            && strpos(bin2hex($der), $subjectPublicKeyInfoPrefixes[$curve]) === 0;
+        return isset($curveObjectIds[$curve])
+            && $algorithm === '06072a8648ce3d0201' . $curveObjectIds[$curve];
+    }
+
+    /**
+     * @param string $der
+     *
+     * @return string|null
+     */
+    protected function readSubjectPublicKeyAlgorithm($der) {
+        $offset = 0;
+        if ($this->readDerSequenceLength($der, $offset) === null) {
+            return null;
+        }
+        $length = $this->readDerSequenceLength($der, $offset);
+        if ($length === null || strlen($der) < $offset + $length) {
+            return null;
+        }
+
+        return bin2hex(substr($der, $offset, $length));
+    }
+
+    /**
+     * @param string $der
+     * @param integer $offset
+     *
+     * @return integer|null
+     */
+    protected function readDerSequenceLength($der, &$offset) {
+        if (strlen($der) < $offset + 2 || ord($der[$offset]) !== 0x30) {
+            return null;
+        }
+        $length = ord($der[$offset + 1]);
+        $offset += 2;
+        if ($length < 0x80) {
+            return $length;
+        }
+        $lengthBytes = $length - 0x80;
+        if ($lengthBytes < 1 || $lengthBytes > 2 || strlen($der) < $offset + $lengthBytes) {
+            return null;
+        }
+        $length = 0;
+        for ($i = 0; $i < $lengthBytes; $i++) {
+            $length = ($length << 8) | ord($der[$offset++]);
+        }
+
+        return $length;
     }
 
     /**
@@ -1407,7 +1483,7 @@ class WebToPay_CallbackValidator {
 
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
-            if (null === $this->password) {
+            if (null === $this->password || '' === (string) $this->password) {
                 throw new WebToPay_Exception_Configuration('You have to provide project password');
             }
 
@@ -2633,6 +2709,18 @@ class WebToPay_UrlBuilder {
 class WebToPay_WebClient {
 
     /**
+     * @var string|null
+     */
+    protected $caFile;
+
+    /**
+     * @param string|null $caFile
+     */
+    public function __construct($caFile = null) {
+        $this->caFile = $caFile;
+    }
+
+    /**
      * Gets page contents by specified URI. Adds query data if provided to the URI
      * Ignores status code of the response and header fields
      *
@@ -2696,6 +2784,11 @@ class WebToPay_WebClient {
         if (!is_array($url) || !isset($url['scheme'], $url['host']) || strtolower($url['scheme']) !== 'https') {
             throw new WebToPay_Exception_Configuration('Callback signing keys are fetched only over https: ' . $uri);
         }
+
+        if ($this->usesCurl()) {
+            return $this->getKeyMaterialWithCurl($uri);
+        }
+
         $port = isset($url['port']) ? $url['port'] : 443;
         $path = (isset($url['path']) ? $url['path'] : '/') . (isset($url['query']) ? '?' . $url['query'] : '');
 
@@ -2752,6 +2845,66 @@ class WebToPay_WebClient {
     }
 
     /**
+     * @param string $uri
+     *
+     * @return array
+     */
+    public function getCurlOptions($uri) {
+        return array(
+            CURLOPT_URL => $uri,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_CONNECTTIMEOUT => 30,
+            CURLOPT_TIMEOUT => 30,
+        );
+    }
+
+    /**
+     * @return boolean
+     */
+    protected function usesCurl() {
+        return PHP_VERSION_ID < 50600 && function_exists('curl_init');
+    }
+
+    /**
+     * @param string $uri
+     *
+     * @return string
+     *
+     * @throws WebToPayException
+     */
+    protected function getKeyMaterialWithCurl($uri) {
+        $error = '';
+        foreach ($this->getCaFileCandidates(true) as $caFile) {
+            $curl = curl_init();
+            curl_setopt_array($curl, $this->getCurlOptions($uri));
+            if ($caFile !== null) {
+                curl_setopt($curl, CURLOPT_CAINFO, $caFile);
+            }
+            $body = curl_exec($curl);
+            $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+            $error = curl_error($curl);
+            curl_close($curl);
+            if ($body === false) {
+                continue;
+            }
+            if ($status !== 200) {
+                throw new WebToPayException(sprintf('Unexpected answer from %s', $uri), WebToPayException::E_INVALID);
+            }
+
+            return trim($body);
+        }
+
+        throw new WebToPayException(
+            sprintf('Cannot connect to %s with a verified certificate: %s', $uri, $error),
+            WebToPayException::E_INVALID
+        );
+    }
+
+    /**
      * @param string $host
      * @param integer $port
      *
@@ -2760,7 +2913,8 @@ class WebToPay_WebClient {
      * @throws WebToPayException
      */
     protected function connectVerified($host, $port) {
-        foreach ($this->getCaFileCandidates() as $caFile) {
+        $errstr = '';
+        foreach ($this->getCaFileCandidates(PHP_VERSION_ID >= 50600) as $caFile) {
             $fp = @stream_socket_client(
                 'ssl://' . $host . ':' . $port,
                 $errno,
@@ -2775,24 +2929,47 @@ class WebToPay_WebClient {
         }
 
         throw new WebToPayException(
-            sprintf('Cannot connect to %s with a verified certificate', $host),
+            sprintf('Cannot connect to %s with a verified certificate: %s', $host, $errstr),
             WebToPayException::E_INVALID
         );
     }
 
     /**
+     * @param boolean $withDefaultStore
+     *
      * @return array
      */
-    protected function getCaFileCandidates() {
-        if (PHP_VERSION_ID >= 50600) {
-            return array(null);
+    public function getCaFileCandidates($withDefaultStore) {
+        $candidates = array();
+        if ($this->caFile !== null) {
+            $candidates[] = $this->caFile;
+        }
+        if ($withDefaultStore) {
+            $candidates[] = null;
+        }
+        foreach ($this->getCaBundles() as $bundle) {
+            if (!in_array($bundle, $candidates, true)) {
+                $candidates[] = $bundle;
+            }
         }
 
-        return array_values(array_unique(array_filter(array(
-            ini_get('openssl.cafile'),
+        return $candidates;
+    }
+
+    /**
+     * @return array
+     */
+    protected function getCaBundles() {
+        $bundles = array_filter(array(
+            (string) ini_get('openssl.cafile'),
             '/etc/ssl/certs/ca-certificates.crt',
             '/etc/pki/tls/certs/ca-bundle.crt',
             '/etc/ssl/cert.pem',
-        ))));
+        ), 'strlen');
+        if ((string) ini_get('open_basedir') === '') {
+            $bundles = array_filter($bundles, 'is_readable');
+        }
+
+        return array_values($bundles);
     }
 }

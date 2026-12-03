@@ -19,6 +19,31 @@ class WebToPay_WebClientTest extends TestCase {
         }
     }
 
+    public function testCaFileCandidatesPutTheConfiguredFileFirstAndTheDefaultStoreNext() {
+        $client = new WebToPay_WebClient('/srv/ca/paysera.pem');
+
+        $withDefaultStore = $client->getCaFileCandidates(true);
+        $withoutDefaultStore = $client->getCaFileCandidates(false);
+
+        $this->assertSame(array('/srv/ca/paysera.pem', null), array_slice($withDefaultStore, 0, 2));
+        $this->assertSame('/srv/ca/paysera.pem', $withoutDefaultStore[0]);
+        $this->assertFalse(in_array(null, $withoutDefaultStore, true));
+    }
+
+    public function testCurlKeyMaterialRequestsVerifyThePeerAndTheHost() {
+        if (!function_exists('curl_init')) {
+            $this->markTestSkipped('The curl extension is not loaded');
+        }
+        $client = new WebToPay_WebClient();
+
+        $options = $client->getCurlOptions('https://www.paysera.com/download/callback-signing-keys.json');
+
+        $this->assertTrue($options[CURLOPT_SSL_VERIFYPEER]);
+        $this->assertSame(2, $options[CURLOPT_SSL_VERIFYHOST]);
+        $this->assertSame(CURLPROTO_HTTPS, $options[CURLOPT_PROTOCOLS]);
+        $this->assertFalse($options[CURLOPT_FOLLOWLOCATION]);
+    }
+
     public function testKeyMaterialOverPlainHttpIsRefused() {
         $client = new WebToPay_WebClient();
         foreach (array('http://www.paysera.com/download/callback-signing-keys.json', 'www.paysera.com/download/public.key') as $uri) {

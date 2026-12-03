@@ -5,8 +5,11 @@ Version 1.10.0  - 2026-12-02
     * checks the ss4 callback signature once Paysera publishes a key in the callback signing key list
     * payment requests carry version 4.0.0, so Paysera adds ss4 to their callbacks
     * a saved callback signing key list can replace the download
-    * keys are fetched only over https, with the server certificate verified
-    * the OpenSSL extension is required to check callbacks
+    * keys are fetched only over https, with the server certificate and host name verified; curl below PHP 5.6
+    * a `caFile` factory option names the CA bundle
+    * an encrypted callback is refused when no project password is configured
+    * the OpenSSL and JSON extensions are required to check callbacks
+    * WebToPay::VERSION is the protocol version sent in requests, now 4.0.0
     * runs on PHP 5.4
 
 Version 1.8.1     - 2023-05-09

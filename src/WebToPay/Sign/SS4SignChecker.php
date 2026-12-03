@@ -34,10 +34,15 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      * @throws WebToPayException
      */
     public static function createFromKeyList($keyListJson, WebToPay_Util $util) {
-        $keyList = is_string($keyListJson) ? json_decode($keyListJson, true) : null;
-        if (!is_array($keyList) || !array_key_exists('keys', $keyList) || !is_array($keyList['keys'])) {
+        if (!function_exists('json_decode')) {
+            throw new WebToPay_Exception_Configuration(
+                'The JSON extension is required to read the callback signing key list'
+            );
+        }
+        if (!self::isKeyListShape($keyListJson)) {
             throw new WebToPayException('Cannot read the callback signing key list');
         }
+        $keyList = json_decode($keyListJson, true);
 
         $keysById = array();
         foreach ($keyList['keys'] as $key) {
@@ -68,7 +73,11 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
         }
 
         if (!isset($this->keysById[$request['ss4_kid']])) {
-            throw new WebToPay_Exception_Callback('Unknown callback signing key id: ' . $request['ss4_kid']);
+            throw new WebToPay_Exception_Callback(
+                preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) === 1
+                    ? 'Unknown callback signing key id: ' . $request['ss4_kid']
+                    : 'Malformed callback signing key id'
+            );
         }
         $key = $this->keysById[$request['ss4_kid']];
 
@@ -101,6 +110,17 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             'ES256' => array('sha256', 'prime256v1'),
             'ES384' => array('sha384', 'secp384r1'),
         );
+    }
+
+    /**
+     * @param mixed $keyListJson
+     *
+     * @return boolean
+     */
+    protected static function isKeyListShape($keyListJson) {
+        $keyList = is_string($keyListJson) ? json_decode($keyListJson) : null;
+
+        return is_object($keyList) && property_exists($keyList, 'keys') && is_array($keyList->keys);
     }
 
     /**
@@ -167,14 +187,61 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             return $details['ec']['curve_name'] === $curve;
         }
 
-        $subjectPublicKeyInfoPrefixes = array(
-            'prime256v1' => '3059301306072a8648ce3d020106082a8648ce3d030107034200',
-            'secp384r1' => '3076301006072a8648ce3d020106052b81040022036200',
+        $curveObjectIds = array(
+            'prime256v1' => '06082a8648ce3d030107',
+            'secp384r1' => '06052b81040022',
         );
-        $der = base64_decode(preg_replace('/-----[^-]+-----|\s/', '', $details['key']));
+        $algorithm = $this->readSubjectPublicKeyAlgorithm(
+            (string) base64_decode(preg_replace('/-----[^-]+-----|\s/', '', $details['key']))
+        );
 
-        return isset($subjectPublicKeyInfoPrefixes[$curve])
-            && strpos(bin2hex($der), $subjectPublicKeyInfoPrefixes[$curve]) === 0;
+        return isset($curveObjectIds[$curve])
+            && $algorithm === '06072a8648ce3d0201' . $curveObjectIds[$curve];
+    }
+
+    /**
+     * @param string $der
+     *
+     * @return string|null
+     */
+    protected function readSubjectPublicKeyAlgorithm($der) {
+        $offset = 0;
+        if ($this->readDerSequenceLength($der, $offset) === null) {
+            return null;
+        }
+        $length = $this->readDerSequenceLength($der, $offset);
+        if ($length === null || strlen($der) < $offset + $length) {
+            return null;
+        }
+
+        return bin2hex(substr($der, $offset, $length));
+    }
+
+    /**
+     * @param string $der
+     * @param integer $offset
+     *
+     * @return integer|null
+     */
+    protected function readDerSequenceLength($der, &$offset) {
+        if (strlen($der) < $offset + 2 || ord($der[$offset]) !== 0x30) {
+            return null;
+        }
+        $length = ord($der[$offset + 1]);
+        $offset += 2;
+        if ($length < 0x80) {
+            return $length;
+        }
+        $lengthBytes = $length - 0x80;
+        if ($lengthBytes < 1 || $lengthBytes > 2 || strlen($der) < $offset + $lengthBytes) {
+            return null;
+        }
+        $length = 0;
+        for ($i = 0; $i < $lengthBytes; $i++) {
+            $length = ($length << 8) | ord($der[$offset++]);
+        }
+
+        return $length;
     }
 
     /**

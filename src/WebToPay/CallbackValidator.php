@@ -70,7 +70,7 @@ class WebToPay_CallbackValidator {
 
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
-            if (null === $this->password) {
+            if (null === $this->password || '' === (string) $this->password) {
                 throw new WebToPay_Exception_Configuration('You have to provide project password');
             }
 

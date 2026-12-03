@@ -294,7 +294,14 @@ class WebToPay_Factory {
      */
     protected function getCallbackSigningKeysFile() {
         if (isset($this->configuration['callbackSigningKeysFile'])) {
-            return $this->configuration['callbackSigningKeysFile'];
+            $file = (string) $this->configuration['callbackSigningKeysFile'];
+            if (strpos($file, '://') !== false) {
+                throw new WebToPay_Exception_Configuration(
+                    'The saved callback signing key list must be a local file path: ' . $file
+                );
+            }
+
+            return $file;
         }
 
         return WebToPay::LIBRARY_DIR . (
@@ -326,7 +333,9 @@ class WebToPay_Factory {
      */
     protected function getWebClient() {
         if ($this->webClient === null) {
-            $this->webClient = new WebToPay_WebClient();
+            $this->webClient = new WebToPay_WebClient(
+                isset($this->configuration['caFile']) ? (string) $this->configuration['caFile'] : null
+            );
         }
         return $this->webClient;
     }

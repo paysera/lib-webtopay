@@ -2,6 +2,19 @@
 
 use PHPUnit\Framework\TestCase;
 
+class WebToPay_Sign_SS4SignCheckerTest_CurveChecker extends WebToPay_Sign_SS4SignChecker {
+
+    /**
+     * @param string $publicKey
+     * @param string $curve
+     *
+     * @return boolean
+     */
+    public function isOnCurveFromKey($publicKey, $curve) {
+        return $this->isOnCurve(array('key' => $publicKey), $curve);
+    }
+}
+
 class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
 
     /**
@@ -79,6 +92,73 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
             $this->createChecker(array(array('kid' => 'e1', 'alg' => 'ES256', 'public_key' => $details['key'])))
                 ->checkSign(self::createSignedCallback($privateKey, 'e1'))
         );
+    }
+
+    public function testEcSignaturesAreAcceptedOnEveryPhpVersion() {
+        $fixtures = self::loadEcFixtures();
+        foreach ($fixtures['signatures'] as $fixture) {
+            $checker = $this->createChecker(array(
+                array('kid' => 'e1', 'alg' => $fixture['alg'], 'public_key' => $fixture['public_key']),
+            ));
+
+            $this->assertTrue(
+                $checker->checkSign(array('data' => $fixtures['data'], 'ss4' => $fixture['ss4'], 'ss4_kid' => 'e1')),
+                $fixture['name']
+            );
+        }
+    }
+
+    public function testEcKeyUnderTheOtherCurveIsRefused() {
+        $fixtures = self::loadEcFixtures();
+        $otherAlgorithm = array('ES256' => 'ES384', 'ES384' => 'ES256');
+        foreach ($fixtures['signatures'] as $fixture) {
+            $checker = $this->createChecker(array(
+                array('kid' => 'e1', 'alg' => $otherAlgorithm[$fixture['alg']], 'public_key' => $fixture['public_key']),
+            ));
+            $callback = array('data' => $fixtures['data'], 'ss4' => $fixture['ss4'], 'ss4_kid' => 'e1');
+
+            $this->assertThrows('WebToPay_Exception_Callback', function () use ($checker, $callback) {
+                $checker->checkSign($callback);
+            });
+        }
+    }
+
+    public function testCurveIsReadFromTheKeyWherePhpDoesNotReportIt() {
+        $fixtures = self::loadEcFixtures();
+        $curves = array('ES256' => 'prime256v1', 'ES384' => 'secp384r1');
+        $checker = new WebToPay_Sign_SS4SignCheckerTest_CurveChecker(array(), new WebToPay_Util());
+        list(, $rsaPublicKey) = self::createRsaKeyPair(3072);
+
+        foreach ($fixtures['signatures'] as $fixture) {
+            foreach ($curves as $algorithm => $curve) {
+                $this->assertSame(
+                    $algorithm === $fixture['alg'],
+                    $checker->isOnCurveFromKey($fixture['public_key'], $curve),
+                    $fixture['name'] . ' on ' . $curve
+                );
+            }
+        }
+        $this->assertFalse($checker->isOnCurveFromKey($rsaPublicKey, 'prime256v1'));
+        $this->assertFalse($checker->isOnCurveFromKey('-----BEGIN PUBLIC KEY-----MIIB-----END PUBLIC KEY-----', 'prime256v1'));
+        $this->assertFalse($checker->isOnCurveFromKey('', 'secp384r1'));
+    }
+
+    public function testUnknownKeyIdIsNamedOnlyWhenWellFormed() {
+        list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
+        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey)));
+        $cases = array(
+            'k2' => 'Unknown callback signing key id: k2',
+            "k2\nforged log line" => 'Malformed callback signing key id',
+            str_repeat('k', 65) => 'Malformed callback signing key id',
+        );
+        foreach ($cases as $keyId => $expectedMessage) {
+            try {
+                $checker->checkSign(self::createSignedCallback($privateKey, $keyId));
+                $this->fail('Expected a refusal of key id ' . $keyId);
+            } catch (WebToPay_Exception_Callback $exception) {
+                $this->assertSame($expectedMessage, $exception->getMessage());
+            }
+        }
     }
 
     public function testTamperedDataIsRefused() {
@@ -171,7 +251,7 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
     }
 
     public function testUnreadableKeyListIsRefused() {
-        foreach (array('<html>Not found</html>', '{}', '{"keys":"x"}', '', null) as $keyList) {
+        foreach (array('<html>Not found</html>', '{}', '[]', '{"keys":"x"}', '{"keys":{}}', '{"keys":{"0":{}}}', '', null) as $keyList) {
             $this->assertThrows('WebToPayException', function () use ($keyList) {
                 WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, new WebToPay_Util());
             });
@@ -193,6 +273,13 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
                 WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, new WebToPay_Util());
             });
         }
+    }
+
+    /**
+     * @return array
+     */
+    private static function loadEcFixtures() {
+        return json_decode(file_get_contents(__DIR__ . '/../../fixtures/ec-signatures.json'), true);
     }
 
     /**

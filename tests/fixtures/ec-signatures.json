@@ -1,0 +1,29 @@
+{
+    "data": "cHJvamVjdGlkPTEyMyZvcmRlcmlkPTEmc3RhdHVzPTEmYW1vdW50PTEwMA==",
+    "signatures": [
+        {
+            "name": "es256",
+            "alg": "ES256",
+            "public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmkVZ5y58qA9u+rH/Rxy+xZK7UHmK\n8dRPS9n8PPlVoQfr4qkeilSbsq/2TcHcrHyBXWZ/nNei9Bra9cVyJdf0HQ==\n-----END PUBLIC KEY-----\n",
+            "ss4": "MEUCIQDzA5JfDiI7QUW0eT2Eu70z7gTwsROtSjFr2Mifz1LvlgIgZM57CJxH9f8JCgbwGU22WQO6__tNu-UiHXv4mccRNMg="
+        },
+        {
+            "name": "es256-compressed",
+            "alg": "ES256",
+            "public_key": "-----BEGIN PUBLIC KEY-----\nMDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgADmkVZ5y58qA9u+rH/Rxy+xZK7UHmK\n8dRPS9n8PPlVoQc=\n-----END PUBLIC KEY-----\n",
+            "ss4": "MEUCIQDzA5JfDiI7QUW0eT2Eu70z7gTwsROtSjFr2Mifz1LvlgIgZM57CJxH9f8JCgbwGU22WQO6__tNu-UiHXv4mccRNMg="
+        },
+        {
+            "name": "es384",
+            "alg": "ES384",
+            "public_key": "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAERLdx0iigjrwjzN6HQyFl74ce6zKL8RiX\ng7SXP+vqi9tuU9i5Mky3m4adeepTzOLlM4v7C/sRV+HT6t9dWdu+Ndm3TpTKBowp\nMNtppF66BnYins7AbyWUqqpHL3Cxth3i\n-----END PUBLIC KEY-----\n",
+            "ss4": "MGUCMH9L4zgn6hJDSC5qAJpbnmSIR0S1w154ePP7HEwO1aKoP9Py17rFO-NqKH820-GqDwIxAM7dax4JfdA2GV7_unFrg-nOdlDhazSFgng4rq9HyOJ0Dlc5-TkRFd2SNXxaxV9I3A=="
+        },
+        {
+            "name": "es384-compressed",
+            "alg": "ES384",
+            "public_key": "-----BEGIN PUBLIC KEY-----\nMEYwEAYHKoZIzj0CAQYFK4EEACIDMgACRLdx0iigjrwjzN6HQyFl74ce6zKL8RiX\ng7SXP+vqi9tuU9i5Mky3m4adeepTzOLl\n-----END PUBLIC KEY-----\n",
+            "ss4": "MGUCMH9L4zgn6hJDSC5qAJpbnmSIR0S1w154ePP7HEwO1aKoP9Py17rFO-NqKH820-GqDwIxAM7dax4JfdA2GV7_unFrg-nOdlDhazSFgng4rq9HyOJ0Dlc5-TkRFd2SNXxaxV9I3A=="
+        }
+    ]
+}
