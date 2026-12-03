@@ -210,7 +210,7 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         $this->assertSame(array(), $factory->client->requestedUris);
     }
 
-    public function testEmptySavedKeyListOptionMeansNoSavedList() {
+    public function testEmptySavedKeyListOptionIsTreatedAsUnset() {
         list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
         $factory = $this->createFactory(
             array(self::KEY_LIST_URL => $this->createKeyList('k1', $publicKey)),

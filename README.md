@@ -104,7 +104,8 @@ When Paysera announces a new key, save the list again before Paysera starts sign
 a callback signed by a key that is not in your file is refused.
 
 The options `caFile` and `callbackSigningKeysFile` work only with a `WebToPay_Factory` that you create.
-The static calls, such as `WebToPay::validateAndParseData` and `WebToPay::checkResponse`, read only the saved file next to WebToPay.php.
+The static calls, such as `WebToPay::validateAndParseData` and `WebToPay::checkResponse`, cannot name another file:
+they use the saved file next to WebToPay.php when it exists, and download the key list otherwise.
 
 A factory downloads the key list once and keeps it for its own lifetime.
 The static calls build a new factory for every callback, so they always read the current list.
