@@ -1100,7 +1100,11 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
 
         $key = $this->keysById[$request['ss4_kid']] ?? null;
         if ($key === null) {
-            throw new WebToPay_Exception_Callback('Unknown callback signing key id: ' . $request['ss4_kid']);
+            throw new WebToPay_Exception_Callback(
+                preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) === 1
+                    ? 'Unknown callback signing key id: ' . $request['ss4_kid']
+                    : 'Malformed callback signing key id'
+            );
         }
 
         $ok = openssl_verify(
