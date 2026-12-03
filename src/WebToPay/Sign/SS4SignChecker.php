@@ -80,10 +80,14 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             );
         }
         $key = $this->keysById[$request['ss4_kid']];
+        $signature = base64_decode(strtr($request['ss4'], '-_', '+/'), true);
+        if ($signature === false) {
+            return false;
+        }
 
         $ok = openssl_verify(
             $request['data'],
-            $this->util->decodeSafeUrlBase64($request['ss4']),
+            $signature,
             $this->loadPublicKey($key),
             $this->getAlgorithm($key['alg'])
         );
@@ -134,6 +138,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             && is_string($key['kid'])
             && is_string($key['alg'])
             && is_string($key['public_key'])
+            && strpos($key['public_key'], '-----BEGIN PUBLIC KEY-----') === 0
             && preg_match(self::KEY_ID_PATTERN, $key['kid']) === 1;
     }
 

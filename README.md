@@ -54,14 +54,15 @@ you can login to your account and copy-and-paste the callback link in your brows
 Callback signatures
 -------------------
 
-Version 1.10.0 keeps the 1.6 calls and runs on PHP 5.4 and later. It needs the OpenSSL and JSON extensions.
+Version 1.10.0 keeps the 1.6 calls and runs on PHP 5.4.8 and later. It needs the OpenSSL and JSON extensions.
 It checks the `ss4` signature of a callback once Paysera publishes a key at
 https://www.paysera.com/download/callback-signing-keys.json
 (sandbox: https://sandbox.paysera.com/download/callback-signing-keys.json).
-Then a callback without a valid `ss4` is refused, and `ss1` and `ss2` are not checked.
+Then a signed callback without a valid `ss4` is refused, and `ss1` and `ss2` are not checked.
 While the list is empty, `ss2` is checked with https://www.paysera.com/download/public.key as before.
 A key list that cannot be read is an error; the library never falls back to the old signatures then.
-An encrypted callback is refused when no project password is configured.
+An encrypted callback carries no signature: it is still decrypted with the project password, as in 4.0.0,
+and refused when no project password is configured.
 
 Payment requests from this version carry version 4.0.0, so Paysera adds `ss4` to their callbacks.
 `WebToPay::VERSION` is this protocol version, as in every 1.x release, so your logs show v4.0.0.
@@ -75,7 +76,7 @@ set *Used documentation version* to 4.0 in your Paysera project settings before 
 
 `ss4` is the output of OpenSSL `openssl_sign` over the `data` field, in standard base64 with `+` replaced by `-`,
 `/` by `_` and the `=` padding kept: PKCS#1 v1.5 for RS256/RS384/RS512, DER-encoded ECDSA for ES256/ES384.
-Every algorithm is checked on PHP 5.4 and later.
+Every algorithm is checked on PHP 5.4.8 and later. PHP 5.4.0 to 5.4.7 cannot verify SHA-2 signatures.
 
 Keys are fetched only over https, with the server certificate and host name verified. A key URL with `http://` is refused.
 Below PHP 5.6 the library uses the curl extension when it is loaded, because PHP's own streams there check only
@@ -91,7 +92,8 @@ The library tries these CA bundles in turn until one connection succeeds:
 If your server cannot reach www.paysera.com over https, save the key list once:
 download https://www.paysera.com/download/callback-signing-keys.json on another computer and put it next to the
 WebToPay.php file you include, as `callback-signing-keys.json` (sandbox: `callback-signing-keys-sandbox.json`).
-With `src/includes.php` the place is the `src` folder. A factory can name another local file:
+With `src/includes.php` the place is the `src` folder. Composer replaces its `vendor` folder on install and update,
+so with Composer name the file with the factory option instead. A factory can name another local file:
 `new WebToPay_Factory(array('projectId' => ..., 'callbackSigningKeysFile' => '/path/keys.json'))`.
 The saved file is used instead of the download and must hold at least one key. Never deploy a key list made for tests.
 When Paysera announces a new key, save the list again before Paysera starts signing with it:

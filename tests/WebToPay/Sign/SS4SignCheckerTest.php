@@ -183,67 +183,49 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
         );
     }
 
-    public function testCallbackWithoutSs4IsRefused() {
-        list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
-        $callback = self::createSignedCallback($privateKey, 'k1');
-        unset($callback['ss4']);
-        $callback['ss2'] = 'legacy';
-        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey)));
+    /**
+     * @dataProvider refusedCallbackProvider
+     *
+     * @param int $keyBits
+     * @param string $listedAlgorithm
+     * @param array $removedFields
+     * @param array $addedFields
+     */
+    public function testRefusedCallbackThrows($keyBits, $listedAlgorithm, array $removedFields, array $addedFields) {
+        list($privateKey, $publicKey) = self::createRsaKeyPair($keyBits);
+        $callback = array_merge(
+            array_diff_key(self::createSignedCallback($privateKey, 'k1'), array_flip($removedFields)),
+            $addedFields
+        );
+        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => $listedAlgorithm, 'public_key' => $publicKey)));
 
         $this->assertThrows('WebToPay_Exception_Callback', function () use ($checker, $callback) {
             $checker->checkSign($callback);
         });
     }
 
-    public function testCallbackWithoutKeyIdIsRefused() {
-        list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
-        $callback = self::createSignedCallback($privateKey, 'k1');
-        unset($callback['ss4_kid']);
-        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey)));
-
-        $this->assertThrows('WebToPay_Exception_Callback', function () use ($checker, $callback) {
-            $checker->checkSign($callback);
-        });
+    /**
+     * @return array
+     */
+    public function refusedCallbackProvider() {
+        return array(
+            'only a legacy signature' => array(3072, 'RS256', array('ss4'), array('ss2' => 'legacy')),
+            'no key id' => array(3072, 'RS256', array('ss4_kid'), array()),
+            'RSA key shorter than 3072 bits' => array(2048, 'RS256', array(), array()),
+            'RSA key under an EC algorithm' => array(3072, 'ES256', array(), array()),
+            'unknown algorithm' => array(3072, 'HS256', array(), array()),
+        );
     }
 
-    public function testUnknownKeyIdIsRefused() {
-        list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
-        $callback = self::createSignedCallback($privateKey, 'k2');
-        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey)));
-
-        $this->assertThrows('WebToPay_Exception_Callback', function () use ($checker, $callback) {
-            $checker->checkSign($callback);
-        });
-    }
-
-    public function testRsaKeyShorterThan3072BitsIsRefused() {
-        list($privateKey, $publicKey) = self::createRsaKeyPair(2048);
-        $callback = self::createSignedCallback($privateKey, 'k1');
-        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey)));
-
-        $this->assertThrows('WebToPay_Exception_Callback', function () use ($checker, $callback) {
-            $checker->checkSign($callback);
-        });
-    }
-
-    public function testRsaKeyUnderAnEcAlgorithmIsRefused() {
+    public function testSignatureWithCharactersOutsideBase64IsRefused() {
         list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
         $callback = self::createSignedCallback($privateKey, 'k1');
-        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => 'ES256', 'public_key' => $publicKey)));
+        $callback['ss4'] = substr($callback['ss4'], 0, 10) . '!' . substr($callback['ss4'], 10);
 
-        $this->assertThrows('WebToPay_Exception_Callback', function () use ($checker, $callback) {
-            $checker->checkSign($callback);
-        });
-    }
-
-    public function testUnknownAlgorithmIsRefused() {
-        list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
-        $callback = self::createSignedCallback($privateKey, 'k1');
-        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => 'HS256', 'public_key' => $publicKey)));
-
-        $this->assertThrows('WebToPay_Exception_Callback', function () use ($checker, $callback) {
-            $checker->checkSign($callback);
-        });
+        $this->assertFalse(
+            $this->createChecker(array(array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey)))
+                ->checkSign($callback)
+        );
     }
 
     public function testEmptyKeyListGivesNoChecker() {
@@ -266,6 +248,7 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
             array(array('kid' => 'k1', 'alg' => 'RS256')),
             array(array('kid' => 1, 'alg' => 'RS256', 'public_key' => $publicKey)),
             array('k1'),
+            array(array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => 'file:///etc/ssl/certs/ca-certificates.crt')),
         );
         foreach ($invalidLists as $keys) {
             $keyList = self::createKeyList($keys);

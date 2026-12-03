@@ -10,7 +10,7 @@ Version 1.10.0  - 2026-12-02
     * an encrypted callback is refused when no project password is configured
     * the OpenSSL and JSON extensions are required to check callbacks
     * WebToPay::VERSION is the protocol version sent in requests, now 4.0.0
-    * runs on PHP 5.4
+    * runs on PHP 5.4.8
 
 Version 1.8.1     - 2023-05-09
 
