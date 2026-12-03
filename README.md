@@ -68,6 +68,8 @@ Payment requests from this version carry version 4.0.0, so Paysera adds `ss4` to
 Paysera switches your project to `ss4` automatically on the first payment request that this library sends with version 4.0.0
 (a signed request that is not a test payment). From then on, every callback of the project carries `ss4`,
 including callbacks for payments made before the upgrade and for refunds.
+Until that first request, a callback without `ss4` (an older payment or a refund) is refused once Paysera publishes a key.
+To avoid that window, you can set *Used documentation version* to 4.0 in your Paysera project settings before you deploy 1.10.0.
 If this library does not build your payment requests (you use SMS payments only, the payment request API or your own request code),
 set *Used documentation version* to 4.0 in your Paysera project settings before you deploy 1.10.0.
 

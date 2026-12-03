@@ -30,6 +30,13 @@ class WebToPay_WebClientTlsTest_ClientWithoutCa extends WebToPay_WebClientTlsTes
     }
 }
 
+class WebToPay_WebClientTlsTest_ClientThatThrows extends WebToPay_WebClientTlsTest_Client {
+
+    public function getSslOptions($host, $caFile = null) {
+        throw new WebToPayException('context failed', WebToPayException::E_INVALID);
+    }
+}
+
 class WebToPay_WebClientTlsTest extends TestCase {
 
     const KEY_LIST = '{"keys":[]}';
@@ -62,6 +69,28 @@ class WebToPay_WebClientTlsTest extends TestCase {
         }
         restore_error_handler();
 
+        $this->assertSame($handler, $current);
+    }
+
+    public function testAThrowingStreamAttemptLeavesTheErrorHandlerAsItFoundIt() {
+        $handler = function () {
+            return false;
+        };
+        set_error_handler($handler);
+        $client = new WebToPay_WebClientTlsTest_ClientThatThrows(null, false);
+        try {
+            $client->getKeyMaterial($this->getUri('127.0.0.1'));
+            $message = '';
+        } catch (WebToPayException $exception) {
+            $message = $exception->getMessage();
+        }
+        $current = set_error_handler(function () {
+            return false;
+        });
+        restore_error_handler();
+        restore_error_handler();
+
+        $this->assertSame('context failed', $message);
         $this->assertSame($handler, $current);
     }
 
