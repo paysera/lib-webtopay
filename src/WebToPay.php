@@ -34,7 +34,7 @@ class WebToPay
     /**
      * WebToPay Library version.
      */
-    public const VERSION = '3.1.5';
+    public const VERSION = '3.1.7';
 
     /**
      * Server URL where all requests should go.
