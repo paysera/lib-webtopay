@@ -81,6 +81,11 @@ class WebToPay_UrlBuilder
         return $this->routes->getPublicKeyRoute();
     }
 
+    public function buildForCallbackSigningKeys(): string
+    {
+        return $this->routes->getCallbackSigningKeysRoute();
+    }
+
     /**
      * Creates a URL from the request and data provided.
      *
