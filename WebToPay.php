@@ -848,7 +848,7 @@ class WebToPay_Factory {
      */
     protected function createSigner() {
         $savedKeyListFile = $this->getCallbackSigningKeysFile();
-        if (isset($this->configuration['callbackSigningKeysFile']) || is_file($savedKeyListFile)) {
+        if ($this->isCallbackSigningKeysFileConfigured() || is_file($savedKeyListFile)) {
             return $this->createSignerFromSavedKeyList($savedKeyListFile);
         }
 
@@ -899,7 +899,7 @@ class WebToPay_Factory {
      * @return string
      */
     protected function getCallbackSigningKeysFile() {
-        if (isset($this->configuration['callbackSigningKeysFile'])) {
+        if ($this->isCallbackSigningKeysFileConfigured()) {
             $file = (string) $this->configuration['callbackSigningKeysFile'];
             if (preg_match('#^[A-Za-z][A-Za-z0-9+.-]+:#', $file) === 1) {
                 throw new WebToPay_Exception_Configuration(
@@ -915,6 +915,14 @@ class WebToPay_Factory {
                 ? '/callback-signing-keys-sandbox.json'
                 : '/callback-signing-keys.json'
         );
+    }
+
+    /**
+     * @return boolean
+     */
+    private function isCallbackSigningKeysFileConfigured() {
+        return isset($this->configuration['callbackSigningKeysFile'])
+            && (string) $this->configuration['callbackSigningKeysFile'] !== '';
     }
 
     /**

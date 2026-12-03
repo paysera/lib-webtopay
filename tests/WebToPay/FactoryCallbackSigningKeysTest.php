@@ -210,6 +210,19 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         $this->assertSame(array(), $factory->client->requestedUris);
     }
 
+    public function testEmptySavedKeyListOptionMeansNoSavedList() {
+        list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
+        $factory = $this->createFactory(
+            array(self::KEY_LIST_URL => $this->createKeyList('k1', $publicKey)),
+            array('callbackSigningKeysFile' => '')
+        );
+
+        $data = $factory->getCallbackValidator()->validateAndParseData($this->createSs4Callback($privateKey, 'k1'));
+
+        $this->assertSame('123', $data['projectid']);
+        $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);
+    }
+
     public function testCustomRoutesWithoutTheKeyListRouteUseTheDefaultKeyList() {
         list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
         $factory = $this->createFactory(

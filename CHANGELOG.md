@@ -7,6 +7,7 @@ Version 1.10.0  - 2026-12-02
     * a saved callback signing key list can replace the download
     * keys are fetched only over https, with the server certificate and host name verified; curl below PHP 5.6
     * a `caFile` factory option names the CA bundle
+    * key downloads use WebClient::getKeyMaterial(); an override of WebClient::get() no longer applies to them
     * an encrypted callback is refused when no project password is configured
     * the OpenSSL and JSON extensions are required to check callbacks
     * WebToPay::VERSION is the protocol version sent in requests, now 4.0.0

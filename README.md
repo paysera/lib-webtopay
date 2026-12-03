@@ -70,13 +70,17 @@ Paysera switches your project to `ss4` automatically on the first payment reques
 (a signed request that is not a test payment). From then on, every callback of the project carries `ss4`,
 including callbacks for payments made before the upgrade and for refunds.
 Until that first request, a callback without `ss4` (an older payment or a refund) is refused once Paysera publishes a key.
+If a callback was refused before that request, Paysera sends it again with `ss4` at its next retry.
+Retries take place 1 hour, 3 hours and 1 day after the callback was created.
+If a callback is still refused after its last retry, repeat it from the list of received payments in Paysera.
 To avoid that window, you can set *Used documentation version* to 4.0 in your Paysera project settings before you deploy 1.10.0.
 If this library does not build your payment requests (you use SMS payments only, the payment request API or your own request code),
 set *Used documentation version* to 4.0 in your Paysera project settings before you deploy 1.10.0.
 
 `ss4` is the output of OpenSSL `openssl_sign` over the `data` field, in standard base64 with `+` replaced by `-`,
 `/` by `_` and the `=` padding kept: PKCS#1 v1.5 for RS256/RS384/RS512, DER-encoded ECDSA for ES256/ES384.
-Every algorithm is checked on PHP 5.4.8 and later. PHP 5.4.0 to 5.4.7 cannot verify SHA-2 signatures.
+Every algorithm is checked on PHP 5.4.8 and later; ES256 and ES384 also need PHP built with OpenSSL 1.0.0 or later.
+PHP 5.4.0 to 5.4.7 cannot verify SHA-2 signatures.
 
 Keys are fetched only over https, with the server certificate and host name verified. A key URL with `http://` is refused.
 Below PHP 5.6 the library uses the curl extension when it is loaded, because PHP's own streams there check only
@@ -93,11 +97,14 @@ If your server cannot reach www.paysera.com over https, save the key list once:
 download https://www.paysera.com/download/callback-signing-keys.json on another computer and put it next to the
 WebToPay.php file you include, as `callback-signing-keys.json` (sandbox: `callback-signing-keys-sandbox.json`).
 With `src/includes.php` the place is the `src` folder. Composer replaces its `vendor` folder on install and update,
-so with Composer name the file with the factory option instead. A factory can name another local file:
+so with Composer create a `WebToPay_Factory` and name the file with its option instead. A factory can name another local file:
 `new WebToPay_Factory(array('projectId' => ..., 'callbackSigningKeysFile' => '/path/keys.json'))`.
 The saved file is used instead of the download and must hold at least one key. Never deploy a key list made for tests.
 When Paysera announces a new key, save the list again before Paysera starts signing with it:
 a callback signed by a key that is not in your file is refused.
+
+The options `caFile` and `callbackSigningKeysFile` work only with a `WebToPay_Factory` that you create.
+The static calls, such as `WebToPay::validateAndParseData` and `WebToPay::checkResponse`, read only the saved file next to WebToPay.php.
 
 A factory downloads the key list once and keeps it for its own lifetime.
 The static calls build a new factory for every callback, so they always read the current list.
