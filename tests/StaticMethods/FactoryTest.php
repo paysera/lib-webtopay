@@ -127,6 +127,41 @@ class StaticMethods_FactoryCase extends AbstractTestCase
         ];
     }
 
+    /**
+     * @dataProvider getCallbackValidatorKeyListStatusDataProvider
+     */
+    public function testGetCallbackValidatorKeyListStatus(int $keyListStatus, string $expectedMessage)
+    {
+        $this->mockOpenSslAvailability(true);
+        $factory = $this->createFactoryWithResponses(
+            [self::KEY_LIST_URL => '<html>Not Found</html>'],
+            $keyListStatus
+        );
+
+        $this->expectException(WebToPayException::class);
+        $this->expectExceptionCode(WebToPayException::E_SERVICE);
+        $this->expectExceptionMessage($expectedMessage);
+        $factory->getCallbackValidator();
+    }
+
+    public function getCallbackValidatorKeyListStatusDataProvider(): array
+    {
+        return [
+            'A missing key list names its URL and status' => [
+                'keyListStatus' => 404,
+                'expectedMessage' => 'Callback signing key list ' . self::KEY_LIST_URL . ' answered HTTP 404',
+            ],
+            'A failing key list server names its URL and status' => [
+                'keyListStatus' => 503,
+                'expectedMessage' => 'Callback signing key list ' . self::KEY_LIST_URL . ' answered HTTP 503',
+            ],
+            'A redirected key list names its URL and status' => [
+                'keyListStatus' => 301,
+                'expectedMessage' => 'Callback signing key list ' . self::KEY_LIST_URL . ' answered HTTP 301',
+            ],
+        ];
+    }
+
     private function mockOpenSslAvailability(bool $available): void
     {
         $functionsMock = Mockery::mock('alias:' . WebToPay_Functions::class);
@@ -138,7 +173,7 @@ class StaticMethods_FactoryCase extends AbstractTestCase
     /**
      * @param array<string, string> $responsesByUrl
      */
-    private function createFactoryWithResponses(array $responsesByUrl): WebToPay_Factory
+    private function createFactoryWithResponses(array $responsesByUrl, int $keyListStatus = 200): WebToPay_Factory
     {
         $webClientMock = $this->createMock(WebToPay_WebClient::class);
         $webClientMock
@@ -146,6 +181,10 @@ class StaticMethods_FactoryCase extends AbstractTestCase
             ->willReturnCallback(static function (string $url) use ($responsesByUrl): string {
                 return $responsesByUrl[$url];
             });
+        $webClientMock
+            ->method('getWithStatus')
+            ->with(self::KEY_LIST_URL)
+            ->willReturn(['status' => $keyListStatus, 'content' => $responsesByUrl[self::KEY_LIST_URL] ?? '']);
 
         $factoryMock = $this->getMockBuilder(WebToPay_Factory::class)
             ->setConstructorArgs([['projectId' => 123, 'password' => 'abc']])

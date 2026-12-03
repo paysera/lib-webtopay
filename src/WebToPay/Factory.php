@@ -208,8 +208,20 @@ class WebToPay_Factory
             }
 
             $webClient = $this->getWebClient();
+            $keyListUrl = $this->getUrlBuilder()->buildForCallbackSigningKeys();
+            $keyListResponse = $webClient->getWithStatus($keyListUrl);
+            if ($keyListResponse['status'] !== 200) {
+                throw new WebToPayException(
+                    sprintf(
+                        'Callback signing key list %s answered HTTP %d',
+                        $keyListUrl,
+                        $keyListResponse['status']
+                    ),
+                    WebToPayException::E_SERVICE
+                );
+            }
             $this->signer = WebToPay_Sign_SS4SignChecker::createFromKeyList(
-                $webClient->get($this->getUrlBuilder()->buildForCallbackSigningKeys()),
+                $keyListResponse['content'],
                 $this->getUtil()
             );
             if ($this->signer === null) {
