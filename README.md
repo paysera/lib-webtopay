@@ -65,8 +65,11 @@ An encrypted callback is refused when no project password is configured.
 
 Payment requests from this version carry version 4.0.0, so Paysera adds `ss4` to their callbacks.
 `WebToPay::VERSION` is this protocol version, as in every 1.x release, so your logs show v4.0.0.
-Before you deploy it, set your project to security version 4.0 in Paysera.
-Then callbacks of payments made before the upgrade also carry `ss4`.
+Paysera switches your project to `ss4` automatically on the first payment request that this library sends with version 4.0.0
+(a signed request that is not a test payment). From then on, every callback of the project carries `ss4`,
+including callbacks for payments made before the upgrade and for refunds.
+If this library does not build your payment requests (you use SMS payments only, the payment request API or your own request code),
+set *Used documentation version* to 4.0 in your Paysera project settings before you deploy 1.10.0.
 
 `ss4` is the output of OpenSSL `openssl_sign` over the `data` field, in standard base64 with `+` replaced by `-`,
 `/` by `_` and the `=` padding kept: PKCS#1 v1.5 for RS256/RS384/RS512, DER-encoded ECDSA for ES256/ES384.

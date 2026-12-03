@@ -2923,15 +2923,23 @@ class WebToPay_WebClient {
                 }
 
                 return true;
-            });
-            $fp = stream_socket_client(
-                'ssl://' . $host . ':' . $port,
-                $errno,
-                $errstr,
-                30,
-                STREAM_CLIENT_CONNECT,
-                stream_context_create(array('ssl' => $this->getSslOptions($host, $caFile)))
-            );
+            }, E_WARNING);
+            try {
+                $fp = stream_socket_client(
+                    'ssl://' . $host . ':' . $port,
+                    $errno,
+                    $errstr,
+                    30,
+                    STREAM_CLIENT_CONNECT,
+                    stream_context_create(array('ssl' => $this->getSslOptions($host, $caFile)))
+                );
+            } catch (Exception $exception) {
+                restore_error_handler();
+                throw $exception;
+            } catch (Error $error) {
+                restore_error_handler();
+                throw $error;
+            }
             restore_error_handler();
             if ($fp) {
                 return $fp;

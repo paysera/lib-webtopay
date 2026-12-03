@@ -45,6 +45,26 @@ class WebToPay_WebClientTlsTest extends TestCase {
         $this->assertSame(1, preg_match('#verify failed#i', $message), $message);
     }
 
+    public function testStreamAttemptsLeaveTheErrorHandlerAsTheyFoundIt() {
+        $handler = function () {
+            return false;
+        };
+        set_error_handler($handler);
+        try {
+            $this->assertRefused(new WebToPay_WebClientTlsTest_Client(null, false), $this->getUri('127.0.0.1'));
+            $current = set_error_handler(function () {
+                return false;
+            });
+            restore_error_handler();
+        } catch (Exception $exception) {
+            restore_error_handler();
+            throw $exception;
+        }
+        restore_error_handler();
+
+        $this->assertSame($handler, $current);
+    }
+
     public function testStreamWithoutAnyCaBundleSaysSo() {
         $message = $this->assertRefused(
             new WebToPay_WebClientTlsTest_ClientWithoutCa(null, false),
