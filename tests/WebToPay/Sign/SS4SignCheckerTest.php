@@ -149,6 +149,23 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
         ];
     }
 
+    public function testCheckSignKeepsAMalformedKeyIdOutOfTheMessage()
+    {
+        $checker = $this->createChecker('rsa_3072', 'RS256');
+
+        try {
+            $checker->checkSign([
+                'data' => self::DATA,
+                'ss4' => 'c2ln',
+                'ss4_kid' => '<script>alert(1)</script>',
+            ]);
+            $this->fail('A malformed key id must be refused');
+        } catch (WebToPay_Exception_Callback $exception) {
+            $this->assertStringNotContainsString('<', $exception->getMessage());
+            $this->assertSame('Malformed callback signing key id', $exception->getMessage());
+        }
+    }
+
     public function testCreateFromEmptyKeyListKeepsTheLegacyChecker()
     {
         $this->assertNull(WebToPay_Sign_SS4SignChecker::createFromKeyList('{"keys":[]}', new WebToPay_Util()));
