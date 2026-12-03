@@ -30,6 +30,13 @@ class WebToPay_WebClientTest extends TestCase {
         $this->assertFalse(in_array(null, $withoutDefaultStore, true));
     }
 
+    public function testEmptyCaFileMeansNoCaFile() {
+        $client = new WebToPay_WebClient('');
+
+        $this->assertSame(null, current($client->getCaFileCandidates(true)));
+        $this->assertFalse(in_array('', $client->getCaFileCandidates(false), true));
+    }
+
     public function testCurlKeyMaterialRequestsVerifyThePeerAndTheHost() {
         if (!function_exists('curl_init')) {
             $this->markTestSkipped('The curl extension is not loaded');

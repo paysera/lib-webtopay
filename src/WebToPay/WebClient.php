@@ -213,7 +213,15 @@ class WebToPay_WebClient {
     protected function connectVerified($host, $port) {
         $errors = array();
         foreach ($this->getCaFileCandidates(PHP_VERSION_ID >= 50600) as $caFile) {
-            $fp = @stream_socket_client(
+            $warning = '';
+            set_error_handler(function ($severity, $message) use (&$warning) {
+                if ($warning === '') {
+                    $warning = $message;
+                }
+
+                return true;
+            });
+            $fp = stream_socket_client(
                 'ssl://' . $host . ':' . $port,
                 $errno,
                 $errstr,
@@ -221,12 +229,15 @@ class WebToPay_WebClient {
                 STREAM_CLIENT_CONNECT,
                 stream_context_create(array('ssl' => $this->getSslOptions($host, $caFile)))
             );
+            restore_error_handler();
             if ($fp) {
                 return $fp;
             }
-            $lastError = error_get_last();
             $errors[] = $this->describeCaFile($caFile) . ': '
-                . ($errstr !== '' ? $errstr : ($lastError !== null ? $lastError['message'] : 'connection failed'));
+                . ($warning !== '' ? $warning : ($errstr !== '' ? $errstr : 'connection failed'));
+        }
+        if ($errors === array()) {
+            $errors[] = 'no CA bundle is configured or readable; set the caFile option';
         }
 
         throw new WebToPayException(

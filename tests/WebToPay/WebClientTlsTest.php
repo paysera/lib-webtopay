@@ -23,6 +23,13 @@ class WebToPay_WebClientTlsTest_Client extends WebToPay_WebClient {
     }
 }
 
+class WebToPay_WebClientTlsTest_ClientWithoutCa extends WebToPay_WebClientTlsTest_Client {
+
+    public function getCaFileCandidates($withDefaultStore) {
+        return array();
+    }
+}
+
 class WebToPay_WebClientTlsTest extends TestCase {
 
     const KEY_LIST = '{"keys":[]}';
@@ -33,7 +40,18 @@ class WebToPay_WebClientTlsTest extends TestCase {
     private static $servers = array();
 
     public function testStreamRefusesACertificateItDoesNotTrust() {
-        $this->assertRefused(new WebToPay_WebClientTlsTest_Client(null, false), $this->getUri('127.0.0.1'));
+        $message = $this->assertRefused(new WebToPay_WebClientTlsTest_Client(null, false), $this->getUri('127.0.0.1'));
+
+        $this->assertSame(1, preg_match('#verify failed#i', $message), $message);
+    }
+
+    public function testStreamWithoutAnyCaBundleSaysSo() {
+        $message = $this->assertRefused(
+            new WebToPay_WebClientTlsTest_ClientWithoutCa(null, false),
+            $this->getUri('127.0.0.1')
+        );
+
+        $this->assertNotSame(false, strpos($message, 'no CA bundle'), $message);
     }
 
     public function testStreamAcceptsACertificateFromTheConfiguredCaFile() {
@@ -46,10 +64,12 @@ class WebToPay_WebClientTlsTest extends TestCase {
     public function testStreamRefusesATrustedCertificateOfAnotherHost() {
         $server = $this->getServer('example.test');
 
-        $this->assertRefused(
+        $message = $this->assertRefused(
             new WebToPay_WebClientTlsTest_Client($server['certificate'], false),
             $this->getUri('127.0.0.1', 'example.test')
         );
+
+        $this->assertEachAttemptNamed($message, $server['certificate'], PHP_VERSION_ID >= 50600);
     }
 
     public function testCurlRefusesACertificateItDoesNotTrust() {
@@ -70,11 +90,25 @@ class WebToPay_WebClientTlsTest extends TestCase {
         $this->requireCurl();
         $server = $this->getServer('example.test');
 
-        $this->assertRefused(
+        $message = $this->assertRefused(
             new WebToPay_WebClientTlsTest_Client($server['certificate'], true),
             $this->getUri('127.0.0.1', 'example.test'),
             true
         );
+
+        $this->assertEachAttemptNamed($message, $server['certificate'], true);
+    }
+
+    /**
+     * @param string $message
+     * @param string $caFile
+     * @param boolean $withDefaultStore
+     */
+    private function assertEachAttemptNamed($message, $caFile, $withDefaultStore) {
+        $this->assertSame(1, preg_match('#' . preg_quote($caFile, '#') . ': [^;]+#', $message), $message);
+        if ($withDefaultStore) {
+            $this->assertSame(1, preg_match('#; default store: [^;]+#', $message), $message);
+        }
     }
 
     private function requireCurl() {
@@ -87,6 +121,8 @@ class WebToPay_WebClientTlsTest extends TestCase {
      * @param WebToPay_WebClient $client
      * @param string $uri
      * @param boolean $byCurl
+     *
+     * @return string
      */
     private function assertRefused(WebToPay_WebClient $client, $uri, $byCurl = false) {
         try {
@@ -95,9 +131,11 @@ class WebToPay_WebClientTlsTest extends TestCase {
             $this->assertSame(WebToPayException::E_INVALID, $exception->getCode());
             $this->assertSame($byCurl, strpos($exception->getMessage(), $uri) !== false, $exception->getMessage());
             $this->assertNotRegExpCompatible('#certificate: $#', $exception->getMessage());
-            return;
+            return $exception->getMessage();
         }
         $this->fail('Expected a refusal of ' . $uri);
+
+        return '';
     }
 
     /**

@@ -171,6 +171,15 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         $this->assertSame('/srv/ca/paysera.pem', $candidates[0]);
     }
 
+    public function testEmptyCaFileOptionMeansNoCaFile() {
+        $factory = new WebToPay_FactoryCallbackSigningKeysTest_CaFactory(array('projectId' => '123', 'caFile' => ''));
+
+        $candidates = $factory->exposeWebClient()->getCaFileCandidates(true);
+
+        $this->assertSame(null, $candidates[0]);
+        $this->assertFalse(in_array('', $candidates, true));
+    }
+
     public function testSavedKeyListIsUsedInsteadOfFetching() {
         list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
         $file = $this->createTemporaryFile($this->createKeyList('k1', $publicKey));
