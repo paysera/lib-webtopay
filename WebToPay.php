@@ -38,7 +38,7 @@ class WebToPay
     /**
      * WebToPay Library version.
      */
-    public const VERSION = '3.1.6';
+    public const VERSION = '3.1.7';
 
     /**
      * Server URL where all requests should go.
@@ -878,7 +878,7 @@ class WebToPay_EnvReader
      * @param string|null $default
      * @return string|null
      */
-    public function getAsString(string $key, string $default = null): ?string
+    public function getAsString(string $key, ?string $default = null): ?string
     {
         if (!empty($_ENV[$key])) {
             return (string)$_ENV[$key];
@@ -2554,7 +2554,15 @@ class WebToPay_WebClient
         $content = $this->getContentFromSocket($fp, $out);
 
         // Separate header and content
-        [$header, $content] = explode("\r\n\r\n", $content, 2);
+        $parts = explode("\r\n\r\n", $content, 2);
+        if (count($parts) < 2) {
+            throw new WebToPayException(
+                sprintf('Cannot read response from %s', $uri),
+                WebToPayException::E_INVALID
+            );
+        }
+
+        [$header, $content] = $parts;
 
         return trim($content);
     }
