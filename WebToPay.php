@@ -901,7 +901,7 @@ class WebToPay_Factory {
     protected function getCallbackSigningKeysFile() {
         if (isset($this->configuration['callbackSigningKeysFile'])) {
             $file = (string) $this->configuration['callbackSigningKeysFile'];
-            if (strpos($file, '://') !== false) {
+            if (preg_match('#^[A-Za-z][A-Za-z0-9+.-]+:#', $file) === 1) {
                 throw new WebToPay_Exception_Configuration(
                     'The saved callback signing key list must be a local file path: ' . $file
                 );
@@ -2717,7 +2717,7 @@ class WebToPay_WebClient {
      * @param string|null $caFile
      */
     public function __construct($caFile = null) {
-        $this->caFile = $caFile;
+        $this->caFile = (string) $caFile !== '' ? (string) $caFile : null;
     }
 
     /**
@@ -2877,7 +2877,7 @@ class WebToPay_WebClient {
      * @throws WebToPayException
      */
     protected function getKeyMaterialWithCurl($uri) {
-        $error = '';
+        $errors = array();
         foreach ($this->getCaFileCandidates(true) as $caFile) {
             $curl = curl_init();
             curl_setopt_array($curl, $this->getCurlOptions($uri));
@@ -2889,6 +2889,7 @@ class WebToPay_WebClient {
             $error = curl_error($curl);
             curl_close($curl);
             if ($body === false) {
+                $errors[] = $this->describeCaFile($caFile) . ': ' . $error;
                 continue;
             }
             if ($status !== 200) {
@@ -2899,7 +2900,7 @@ class WebToPay_WebClient {
         }
 
         throw new WebToPayException(
-            sprintf('Cannot connect to %s with a verified certificate: %s', $uri, $error),
+            sprintf('Cannot connect to %s with a verified certificate: %s', $uri, implode('; ', $errors)),
             WebToPayException::E_INVALID
         );
     }
@@ -2913,7 +2914,7 @@ class WebToPay_WebClient {
      * @throws WebToPayException
      */
     protected function connectVerified($host, $port) {
-        $errstr = '';
+        $errors = array();
         foreach ($this->getCaFileCandidates(PHP_VERSION_ID >= 50600) as $caFile) {
             $fp = @stream_socket_client(
                 'ssl://' . $host . ':' . $port,
@@ -2926,12 +2927,24 @@ class WebToPay_WebClient {
             if ($fp) {
                 return $fp;
             }
+            $lastError = error_get_last();
+            $errors[] = $this->describeCaFile($caFile) . ': '
+                . ($errstr !== '' ? $errstr : ($lastError !== null ? $lastError['message'] : 'connection failed'));
         }
 
         throw new WebToPayException(
-            sprintf('Cannot connect to %s with a verified certificate: %s', $host, $errstr),
+            sprintf('Cannot connect to %s with a verified certificate: %s', $host, implode('; ', $errors)),
             WebToPayException::E_INVALID
         );
+    }
+
+    /**
+     * @param string|null $caFile
+     *
+     * @return string
+     */
+    protected function describeCaFile($caFile) {
+        return $caFile === null ? 'default store' : $caFile;
     }
 
     /**

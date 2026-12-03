@@ -77,7 +77,8 @@ Below PHP 5.6 the library uses the curl extension when it is loaded, because PHP
 the certificate's common name. Without curl it uses streams with the common name check.
 The library tries these CA bundles in turn until one connection succeeds:
 
-1. the file named by the factory option `caFile`, for example `new WebToPay_Factory(array('projectId' => ..., 'caFile' => '/path/ca.pem'))`;
+1. the file named by the factory option `caFile`, for example `new WebToPay_Factory(array('projectId' => ..., 'caFile' => '/path/ca.pem'))`.
+   It adds a trusted bundle and does not pin it: the bundles below are still tried;
 2. on PHP 5.6 and later, and with curl, the default store of OpenSSL or curl;
 3. the file named by `openssl.cafile`;
 4. /etc/ssl/certs/ca-certificates.crt, /etc/pki/tls/certs/ca-bundle.crt and /etc/ssl/cert.pem, where they exist.

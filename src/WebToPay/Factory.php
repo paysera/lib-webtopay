@@ -295,7 +295,7 @@ class WebToPay_Factory {
     protected function getCallbackSigningKeysFile() {
         if (isset($this->configuration['callbackSigningKeysFile'])) {
             $file = (string) $this->configuration['callbackSigningKeysFile'];
-            if (strpos($file, '://') !== false) {
+            if (preg_match('#^[A-Za-z][A-Za-z0-9+.-]+:#', $file) === 1) {
                 throw new WebToPay_Exception_Configuration(
                     'The saved callback signing key list must be a local file path: ' . $file
                 );

@@ -28,9 +28,9 @@ class WebToPay_WebClientTlsTest extends TestCase {
     const KEY_LIST = '{"keys":[]}';
 
     /**
-     * @var array|null
+     * @var array
      */
-    private static $server;
+    private static $servers = array();
 
     public function testStreamRefusesACertificateItDoesNotTrust() {
         $this->assertRefused(new WebToPay_WebClientTlsTest_Client(null, false), $this->getUri('127.0.0.1'));
@@ -44,11 +44,11 @@ class WebToPay_WebClientTlsTest extends TestCase {
     }
 
     public function testStreamRefusesATrustedCertificateOfAnotherHost() {
-        $server = $this->getServer();
+        $server = $this->getServer('example.test');
 
         $this->assertRefused(
             new WebToPay_WebClientTlsTest_Client($server['certificate'], false),
-            $this->getUri('localhost')
+            $this->getUri('127.0.0.1', 'example.test')
         );
     }
 
@@ -68,11 +68,11 @@ class WebToPay_WebClientTlsTest extends TestCase {
 
     public function testCurlRefusesATrustedCertificateOfAnotherHost() {
         $this->requireCurl();
-        $server = $this->getServer();
+        $server = $this->getServer('example.test');
 
         $this->assertRefused(
             new WebToPay_WebClientTlsTest_Client($server['certificate'], true),
-            $this->getUri('localhost'),
+            $this->getUri('127.0.0.1', 'example.test'),
             true
         );
     }
@@ -94,47 +94,62 @@ class WebToPay_WebClientTlsTest extends TestCase {
         } catch (WebToPayException $exception) {
             $this->assertSame(WebToPayException::E_INVALID, $exception->getCode());
             $this->assertSame($byCurl, strpos($exception->getMessage(), $uri) !== false, $exception->getMessage());
+            $this->assertNotRegExpCompatible('#certificate: $#', $exception->getMessage());
             return;
         }
         $this->fail('Expected a refusal of ' . $uri);
     }
 
     /**
+     * @param string $pattern
+     * @param string $text
+     */
+    private function assertNotRegExpCompatible($pattern, $text) {
+        $this->assertSame(0, preg_match($pattern, $text), $text);
+    }
+
+    /**
      * @param string $host
+     * @param string $certificateName
      *
      * @return string
      */
-    private function getUri($host) {
-        $server = $this->getServer();
+    private function getUri($host, $certificateName = '127.0.0.1') {
+        $server = $this->getServer($certificateName);
 
         return 'https://' . $host . ':' . $server['port'] . '/download/callback-signing-keys.json';
     }
 
     /**
+     * @param string $certificateName
+     *
      * @return array
      */
-    private function getServer() {
-        if (self::$server === null) {
-            self::$server = self::startServer();
+    private function getServer($certificateName = '127.0.0.1') {
+        if (!isset(self::$servers[$certificateName])) {
+            self::$servers[$certificateName] = self::startServer($certificateName);
         }
 
-        return self::$server;
+        return self::$servers[$certificateName];
     }
 
     /**
+     * @param string $certificateName
+     *
      * @return array
      */
-    private static function startServer() {
+    private static function startServer($certificateName) {
         $directory = sys_get_temp_dir() . '/wtp-tls-' . uniqid();
         mkdir($directory);
         $config = $directory . '/openssl.cnf';
         file_put_contents(
             $config,
-            "[req]\ndistinguished_name = dn\n[dn]\n[server]\nsubjectAltName = IP:127.0.0.1\n"
+            "[req]\ndistinguished_name = dn\n[dn]\n[server]\nsubjectAltName = "
+                . (filter_var($certificateName, FILTER_VALIDATE_IP) !== false ? 'IP:' : 'DNS:') . $certificateName . "\n"
         );
         $options = array('config' => $config, 'digest_alg' => 'sha256');
         $key = openssl_pkey_new($options + array('private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA));
-        $request = openssl_csr_new(array('commonName' => '127.0.0.1'), $key, $options);
+        $request = openssl_csr_new(array('commonName' => $certificateName), $key, $options);
         $certificate = openssl_csr_sign($request, null, $key, 2, $options + array('x509_extensions' => 'server'));
         openssl_x509_export($certificate, $certificatePem);
         openssl_pkey_export($key, $keyPem, null, $options);
@@ -153,8 +168,14 @@ class WebToPay_WebClientTlsTest extends TestCase {
             $pipes
         );
         $port = (int) trim(fgets($pipes[1]));
-        register_shutdown_function(function () use ($process) {
+        register_shutdown_function(function () use ($process, $pipes, $directory) {
             proc_terminate($process);
+            foreach ($pipes as $pipe) {
+                fclose($pipe);
+            }
+            proc_close($process);
+            array_map('unlink', glob($directory . '/*'));
+            rmdir($directory);
         });
 
         return array('port' => $port, 'certificate' => $directory . '/certificate.pem');

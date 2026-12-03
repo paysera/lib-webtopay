@@ -144,7 +144,14 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
     }
 
     public function testSavedKeyListMustBeALocalPath() {
-        foreach (array('https://example.com/keys.json', 'php://filter/resource=/etc/passwd', 'phar://x.phar/keys.json') as $file) {
+        $files = array(
+            'https://example.com/keys.json',
+            'php://filter/resource=/etc/passwd',
+            'phar://x.phar/keys.json',
+            'data:application/json,{"keys":[]}',
+            'DATA:text/plain;base64,e30=',
+        );
+        foreach ($files as $file) {
             $factory = $this->createFactory(array(), array('callbackSigningKeysFile' => $file));
 
             $this->assertThrows('WebToPay_Exception_Configuration', function () use ($factory) {
