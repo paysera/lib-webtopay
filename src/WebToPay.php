@@ -32,7 +32,9 @@ class WebToPay {
     /**
      * WebToPay Library version.
      */
-    const VERSION = '1.6';
+    const VERSION = '4.0.0';
+
+    const LIBRARY_DIR = __DIR__;
 
     /**
      * Server URL where all requests should go.

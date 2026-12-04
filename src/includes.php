@@ -9,6 +9,7 @@ if (!class_exists('WebToPay')) {
     include(dirname(__FILE__) . '/WebToPay/Sign/SignCheckerInterface.php');
     include(dirname(__FILE__) . '/WebToPay/Sign/SS1SignChecker.php');
     include(dirname(__FILE__) . '/WebToPay/Sign/SS2SignChecker.php');
+    include(dirname(__FILE__) . '/WebToPay/Sign/SS4SignChecker.php');
     include(dirname(__FILE__) . '/WebToPay/CallbackValidator.php');
     include(dirname(__FILE__) . '/WebToPay/Factory.php');
     include(dirname(__FILE__) . '/WebToPay/PaymentMethod.php');
