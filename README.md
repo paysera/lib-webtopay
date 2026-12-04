@@ -73,7 +73,7 @@ Payment requests from this version carry version 4.0.0, so Paysera adds `ss4` to
 Before you deploy 1.10.0, set *Used documentation version* to 4.0 in your Paysera project settings. This step is required.
 With this setting, Paysera adds `ss4` to every signed callback of the project.
 Once Paysera publishes a key, a callback without `ss4` is refused.
-Without the setting, a callback for a payment made before the upgrade or for a refund can come without `ss4`.
+Without the setting, a callback of a payment made before the upgrade or of a refund can come without `ss4` and is refused.
 Paysera retries a refused callback 1 hour, 3 hours and 1 day after the callback was created.
 A callback that is still refused after its last retry stays refused until you repeat it
 from the list of received payments in Paysera.
