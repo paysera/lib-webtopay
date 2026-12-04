@@ -9,6 +9,7 @@ Version 1.10.0  - 2026-12-02
     * a `caFile` factory option names the CA bundle
     * key downloads use WebClient::getKeyMaterial(); an override of WebClient::get() no longer applies to them
     * an encrypted callback is refused when no project password is configured
+    * decrypting an encrypted callback needs PHP 7.1 or later; on older PHP versions it is refused
     * the OpenSSL and JSON extensions are required to check callbacks
     * WebToPay::VERSION is the protocol version sent in requests, now 4.0.0
     * runs on PHP 5.4.8
