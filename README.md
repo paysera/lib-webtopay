@@ -64,15 +64,16 @@ A key list that cannot be read is an error; the library never falls back to the 
 An encrypted callback carries no signature: it is still decrypted with the project password, as in 4.0.0,
 and refused when no project password is configured. Decrypting it needs PHP 7.1 or later;
 on older PHP versions an encrypted callback is refused.
-The library reads the key list before it checks any callback, so an encrypted callback is refused too
-while the key list cannot be read (or, while the list is empty, https://www.paysera.com/download/public.key).
+The library reads the key list before it looks at any callback, an encrypted one included.
+If the list cannot be read, the callback is refused. If the list is empty, the library downloads
+https://www.paysera.com/download/public.key instead, and the callback is refused if that download fails.
 
 Payment requests from this version carry version 4.0.0, so Paysera adds `ss4` to their callbacks.
 `WebToPay::VERSION` is this protocol version, as in every 1.x release, so your logs show v4.0.0.
 Before you deploy 1.10.0, set *Used documentation version* to 4.0 in your Paysera project settings. This step is required.
 With this setting, Paysera adds `ss4` to every signed callback of the project.
-Once Paysera publishes a key, a callback without `ss4` is refused,
-for example a callback for a payment made before the upgrade or for a refund.
+Once Paysera publishes a key, a callback without `ss4` is refused.
+Without the setting, a callback for a payment made before the upgrade or for a refund can come without `ss4`.
 Paysera retries a refused callback 1 hour, 3 hours and 1 day after the callback was created.
 A callback that is still refused after its last retry stays refused until you repeat it
 from the list of received payments in Paysera.

@@ -61,6 +61,13 @@ class WebToPay_FactoryCallbackSigningKeysTest_CaFactory extends WebToPay_Factory
     public function exposeWebClient() {
         return $this->getWebClient();
     }
+
+    /**
+     * @return string
+     */
+    public function exposeCallbackSigningKeysFile() {
+        return $this->getCallbackSigningKeysFile();
+    }
 }
 
 class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
@@ -281,6 +288,17 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         $factory->getCallbackValidator();
 
         $this->assertSame(array($sandboxKeyList), $factory->client->requestedUris);
+    }
+
+    public function testDefaultSavedKeyListSitsNextToTheLibrary() {
+        $factory = new WebToPay_FactoryCallbackSigningKeysTest_CaFactory(array('projectId' => '123'));
+        $this->assertSame(WebToPay::LIBRARY_DIR . '/callback-signing-keys.json', $factory->exposeCallbackSigningKeysFile());
+
+        $factory->useSandbox(true);
+        $this->assertSame(
+            WebToPay::LIBRARY_DIR . '/callback-signing-keys-sandbox.json',
+            $factory->exposeCallbackSigningKeysFile()
+        );
     }
 
     public function testRequestsCarryTheVersionThatMakesPayseraAddSs4() {
