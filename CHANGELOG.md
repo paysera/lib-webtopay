@@ -3,7 +3,9 @@ Version history
 Version 1.10.0  - 2026-12-02
 
     * checks the ss4 callback signature once Paysera publishes a key in the callback signing key list
-    * payment requests carry version 4.0.0, so Paysera switches the project to ss4 callbacks on its first such request
+    * payment requests carry version 4.0.0, so Paysera adds ss4 to their callbacks
+    * set Used documentation version to 4.0 in the Paysera project settings before you deploy; without it, callbacks without ss4 are refused
+    * every callback check reads the key list first, so an encrypted callback is refused too while the list cannot be read
     * a saved callback signing key list can replace the download
     * keys are fetched only over https, with the server certificate and host name verified; curl below PHP 5.6
     * a `caFile` factory option names the CA bundle

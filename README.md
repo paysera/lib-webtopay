@@ -64,19 +64,18 @@ A key list that cannot be read is an error; the library never falls back to the 
 An encrypted callback carries no signature: it is still decrypted with the project password, as in 4.0.0,
 and refused when no project password is configured. Decrypting it needs PHP 7.1 or later;
 on older PHP versions an encrypted callback is refused.
+The library reads the key list before it checks any callback, so an encrypted callback is refused too
+while the key list cannot be read (or, while the list is empty, https://www.paysera.com/download/public.key).
 
 Payment requests from this version carry version 4.0.0, so Paysera adds `ss4` to their callbacks.
 `WebToPay::VERSION` is this protocol version, as in every 1.x release, so your logs show v4.0.0.
-Paysera switches your project to `ss4` automatically on the first payment request that this library sends with version 4.0.0
-(a signed request that is not a test payment). From then on, every callback of the project carries `ss4`,
-including callbacks for payments made before the upgrade and for refunds.
-Until that first request, a callback without `ss4` (an older payment or a refund) is refused once Paysera publishes a key.
-If a callback was refused before that request, Paysera sends it again with `ss4` at its next retry.
-Retries take place 1 hour, 3 hours and 1 day after the callback was created.
-If a callback is still refused after its last retry, repeat it from the list of received payments in Paysera.
-To avoid that window, you can set *Used documentation version* to 4.0 in your Paysera project settings before you deploy 1.10.0.
-If this library does not build your payment requests (you use SMS payments only, the payment request API or your own request code),
-set *Used documentation version* to 4.0 in your Paysera project settings before you deploy 1.10.0.
+Before you deploy 1.10.0, set *Used documentation version* to 4.0 in your Paysera project settings. This step is required.
+With this setting, Paysera adds `ss4` to every signed callback of the project.
+Once Paysera publishes a key, a callback without `ss4` is refused,
+for example a callback for a payment made before the upgrade or for a refund.
+Paysera retries a refused callback 1 hour, 3 hours and 1 day after the callback was created.
+A callback that is still refused after its last retry stays refused until you repeat it
+from the list of received payments in Paysera.
 
 `ss4` is the output of OpenSSL `openssl_sign` over the `data` field, in standard base64 with `+` replaced by `-`,
 `/` by `_` and the `=` padding kept: PKCS#1 v1.5 for RS256/RS384/RS512, DER-encoded ECDSA for ES256/ES384.
