@@ -62,7 +62,8 @@ Then a signed callback without a valid `ss4` is refused, and `ss1` and `ss2` are
 While the list is empty, `ss2` is checked with https://www.paysera.com/download/public.key as before.
 A key list that cannot be read is an error; the library never falls back to the old signatures then.
 An encrypted callback carries no signature: it is still decrypted with the project password, as in 4.0.0,
-and refused when no project password is configured.
+and refused when no project password is configured. Decrypting it needs PHP 7.1 or later;
+on older PHP versions an encrypted callback is refused.
 
 Payment requests from this version carry version 4.0.0, so Paysera adds `ss4` to their callbacks.
 `WebToPay::VERSION` is this protocol version, as in every 1.x release, so your logs show v4.0.0.
