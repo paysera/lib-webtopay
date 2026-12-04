@@ -31,8 +31,25 @@ class WebToPay_FactoryCallbackSigningKeysTest_Factory extends WebToPay_Factory {
      */
     public $client;
 
+    /**
+     * @var string
+     */
+    public $missingKeyListFile;
+
     protected function getWebClient() {
         return $this->client;
+    }
+
+    protected function getCallbackSigningKeysFile() {
+        return $this->hasSavedKeyListOption() ? parent::getCallbackSigningKeysFile() : $this->missingKeyListFile;
+    }
+
+    /**
+     * @return boolean
+     */
+    private function hasSavedKeyListOption() {
+        return isset($this->configuration['callbackSigningKeysFile'])
+            && (string) $this->configuration['callbackSigningKeysFile'] !== '';
     }
 }
 
@@ -55,6 +72,21 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
      * @var array
      */
     private static $rsaKeyPairs = array();
+
+    /**
+     * @var array
+     */
+    private $temporaryFiles = array();
+
+    /**
+     * @after
+     */
+    public function removeTemporaryFiles() {
+        foreach ($this->temporaryFiles as $file) {
+            @unlink($file);
+        }
+        $this->temporaryFiles = array();
+    }
 
     public function testCallbackWithSs4IsAcceptedWhenTheListHoldsAKey() {
         list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
@@ -278,6 +310,7 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         );
         $factory->client = new WebToPay_FactoryCallbackSigningKeysTest_WebClient();
         $factory->client->answers = $answers;
+        $factory->missingKeyListFile = sys_get_temp_dir() . '/missing-' . uniqid() . '.json';
 
         return $factory;
     }
@@ -360,6 +393,7 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
     private function createTemporaryFile($content) {
         $file = tempnam(sys_get_temp_dir(), 'wtp');
         file_put_contents($file, $content);
+        $this->temporaryFiles[] = $file;
 
         return $file;
     }
