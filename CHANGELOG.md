@@ -1,5 +1,10 @@
 Version history
 ===============
+Version 3.1.7 - 2026-12-03
+    * Mark the $default parameter of WebToPay_EnvReader::getAsString() as explicitly nullable, removing the PHP 8.4+ deprecation notice
+    * Set WebToPay::VERSION in src/WebToPay.php to the package version (it still said 3.1.5 in 3.1.6)
+    * Rebuild the single-file WebToPay.php: in 3.1.6 it missed the WebToPay_WebClient fix of 3.1.6
+
 Version 3.1.6 - 2026-07-14
     * Throw a catchable WebToPayException when the HTTP response has no header separator, instead of a fatal TypeError on PHP 8
 
