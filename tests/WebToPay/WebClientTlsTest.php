@@ -30,6 +30,13 @@ class WebToPay_WebClientTlsTest_ClientWithoutCa extends WebToPay_WebClientTlsTes
     }
 }
 
+class WebToPay_WebClientTlsTest_ClientWithTwoBundles extends WebToPay_WebClientTlsTest_Client {
+
+    public function getCaFileCandidates($withDefaultStore) {
+        return array('/first-bundle.pem', '/second-bundle.pem');
+    }
+}
+
 class WebToPay_WebClientTlsTest_ClientThatThrows extends WebToPay_WebClientTlsTest_Client {
 
     public function getSslOptions($host, $caFile = null) {
@@ -146,6 +153,48 @@ class WebToPay_WebClientTlsTest extends TestCase {
         );
 
         $this->assertEachAttemptNamed($message, $server['certificate'], true);
+    }
+
+    public function testStreamStopsAtAConnectionThatFailsBeforeTls() {
+        $message = $this->assertRefused(
+            new WebToPay_WebClientTlsTest_ClientWithTwoBundles(null, false),
+            'https://127.0.0.1:' . $this->getClosedPort() . '/download/callback-signing-keys.json'
+        );
+
+        $this->assertSame(1, preg_match('#/first-bundle\.pem: #', $message), $message);
+        $this->assertSame(0, preg_match('#second-bundle#', $message), $message);
+    }
+
+    public function testCurlStopsAtAConnectionThatFailsBeforeTls() {
+        $this->requireCurl();
+        $message = $this->assertRefused(
+            new WebToPay_WebClientTlsTest_ClientWithTwoBundles(null, true),
+            'https://127.0.0.1:' . $this->getClosedPort() . '/download/callback-signing-keys.json',
+            true
+        );
+
+        $this->assertSame(1, preg_match('#/first-bundle\.pem: #', $message), $message);
+        $this->assertSame(0, preg_match('#second-bundle#', $message), $message);
+    }
+
+    public function testStreamTriesTheNextBundleAfterACertificateError() {
+        $message = $this->assertRefused(
+            new WebToPay_WebClientTlsTest_ClientWithTwoBundles(null, false),
+            $this->getUri('127.0.0.1')
+        );
+
+        $this->assertSame(1, preg_match('#/second-bundle\.pem: #', $message), $message);
+    }
+
+    /**
+     * @return integer
+     */
+    private function getClosedPort() {
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        $name = stream_socket_get_name($server, false);
+        fclose($server);
+
+        return (int) substr($name, strrpos($name, ':') + 1);
     }
 
     /**

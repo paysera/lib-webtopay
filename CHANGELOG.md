@@ -4,11 +4,14 @@ Version 1.10.0  - 2026-12-02
 
     * checks the ss4 callback signature once Paysera publishes a key in the callback signing key list
     * payment requests carry version 4.0.0, so Paysera adds ss4 to their callbacks
+    * callbacks of these requests also carry ss3, request_amount, request_currency, pay_amount and pay_currency, and a refund sends a callback with status 5; check status before you mark an order as paid
     * set Used documentation version to 4.0 in the Paysera project settings before you deploy: with it, Paysera adds ss4 to every signed callback of the project; without it, callbacks of older payments and refunds can come without ss4 and are refused
     * every callback check reads the key list first, an encrypted callback included; a list that cannot be read refuses the callback
     * a saved callback signing key list can replace the download
     * keys are fetched only over https, with the server certificate and host name verified; curl below PHP 5.6
     * a `caFile` factory option names the CA bundle
+    * a key download waits at most 10 seconds for a connection and 20 seconds in total; a connection that fails before TLS is not tried again with the other CA bundles
+    * a key list entry whose public_key is not a PEM public key refuses only the callbacks signed with its kid, as in 4.0.0
     * key downloads use WebClient::getKeyMaterial(); an override of WebClient::get() no longer applies to them
     * an encrypted callback is refused when no project password is configured
     * decrypting an encrypted callback needs PHP 7.1 or later; on older PHP versions it is refused

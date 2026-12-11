@@ -6,6 +6,8 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
 
     const KEY_ID_PATTERN = '/^[A-Za-z0-9._-]{1,64}$/D';
 
+    const PEM_PUBLIC_KEY_PREFIX = '-----BEGIN PUBLIC KEY-----';
+
     /**
      * @var array
      */
@@ -138,7 +140,6 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             && is_string($key['kid'])
             && is_string($key['alg'])
             && is_string($key['public_key'])
-            && strpos($key['public_key'], '-----BEGIN PUBLIC KEY-----') === 0
             && preg_match(self::KEY_ID_PATTERN, $key['kid']) === 1;
     }
 
@@ -150,6 +151,9 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      * @throws WebToPay_Exception_Callback
      */
     protected function loadPublicKey(array $key) {
+        if (strpos($key['public_key'], self::PEM_PUBLIC_KEY_PREFIX) !== 0) {
+            throw new WebToPay_Exception_Callback('Callback signing key is not a PEM public key');
+        }
         $publicKey = openssl_pkey_get_public($key['public_key']);
         $details = $publicKey !== false ? openssl_pkey_get_details($publicKey) : false;
         if ($details === false || !$this->matchesAlgorithm($details, $key['alg'])) {

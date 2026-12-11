@@ -1166,6 +1166,8 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
 
     const KEY_ID_PATTERN = '/^[A-Za-z0-9._-]{1,64}$/D';
 
+    const PEM_PUBLIC_KEY_PREFIX = '-----BEGIN PUBLIC KEY-----';
+
     /**
      * @var array
      */
@@ -1298,7 +1300,6 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             && is_string($key['kid'])
             && is_string($key['alg'])
             && is_string($key['public_key'])
-            && strpos($key['public_key'], '-----BEGIN PUBLIC KEY-----') === 0
             && preg_match(self::KEY_ID_PATTERN, $key['kid']) === 1;
     }
 
@@ -1310,6 +1311,9 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      * @throws WebToPay_Exception_Callback
      */
     protected function loadPublicKey(array $key) {
+        if (strpos($key['public_key'], self::PEM_PUBLIC_KEY_PREFIX) !== 0) {
+            throw new WebToPay_Exception_Callback('Callback signing key is not a PEM public key');
+        }
         $publicKey = openssl_pkey_get_public($key['public_key']);
         $details = $publicKey !== false ? openssl_pkey_get_details($publicKey) : false;
         if ($details === false || !$this->matchesAlgorithm($details, $key['alg'])) {
@@ -2721,6 +2725,10 @@ class WebToPay_UrlBuilder {
  */
 class WebToPay_WebClient {
 
+    const CONNECT_TIMEOUT = 10;
+
+    const KEY_DOWNLOAD_TIMEOUT = 20;
+
     /**
      * @var string|null
      */
@@ -2805,8 +2813,9 @@ class WebToPay_WebClient {
         $port = isset($url['port']) ? $url['port'] : 443;
         $path = (isset($url['path']) ? $url['path'] : '/') . (isset($url['query']) ? '?' . $url['query'] : '');
 
-        $fp = $this->connectVerified($url['host'], $port);
-        stream_set_timeout($fp, 30);
+        $deadline = time() + self::KEY_DOWNLOAD_TIMEOUT;
+        $fp = $this->connectVerified($url['host'], $port, $deadline);
+        stream_set_timeout($fp, max(1, $deadline - time()));
         fwrite($fp, "GET " . $path . " HTTP/1.0\r\nHost: " . $url['host'] . "\r\nConnection: Close\r\n\r\n");
         $response = stream_get_contents($fp);
         fclose($fp);
@@ -2870,8 +2879,8 @@ class WebToPay_WebClient {
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_CONNECTTIMEOUT => 30,
-            CURLOPT_TIMEOUT => 30,
+            CURLOPT_CONNECTTIMEOUT => self::CONNECT_TIMEOUT,
+            CURLOPT_TIMEOUT => self::KEY_DOWNLOAD_TIMEOUT,
         );
     }
 
@@ -2890,19 +2899,29 @@ class WebToPay_WebClient {
      * @throws WebToPayException
      */
     protected function getKeyMaterialWithCurl($uri) {
+        $deadline = time() + self::KEY_DOWNLOAD_TIMEOUT;
         $errors = array();
         foreach ($this->getCaFileCandidates(true) as $caFile) {
+            if ($deadline - time() <= 0) {
+                $errors[] = $this->describeCaFile($caFile) . ': not tried, the download time ran out';
+                break;
+            }
             $curl = curl_init();
             curl_setopt_array($curl, $this->getCurlOptions($uri));
+            curl_setopt($curl, CURLOPT_TIMEOUT, $deadline - time());
             if ($caFile !== null) {
                 curl_setopt($curl, CURLOPT_CAINFO, $caFile);
             }
             $body = curl_exec($curl);
             $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
             $error = curl_error($curl);
+            $errorNumber = curl_errno($curl);
             curl_close($curl);
             if ($body === false) {
                 $errors[] = $this->describeCaFile($caFile) . ': ' . $error;
+                if (in_array($errorNumber, $this->getCurlNetworkErrors(), true)) {
+                    break;
+                }
                 continue;
             }
             if ($status !== 200) {
@@ -2921,14 +2940,19 @@ class WebToPay_WebClient {
     /**
      * @param string $host
      * @param integer $port
+     * @param integer $deadline
      *
      * @return resource
      *
      * @throws WebToPayException
      */
-    protected function connectVerified($host, $port) {
+    protected function connectVerified($host, $port, $deadline) {
         $errors = array();
         foreach ($this->getCaFileCandidates(PHP_VERSION_ID >= 50600) as $caFile) {
+            if ($deadline - time() <= 0) {
+                $errors[] = $this->describeCaFile($caFile) . ': not tried, the download time ran out';
+                break;
+            }
             $warning = '';
             set_error_handler(function ($severity, $message) use (&$warning) {
                 if ($warning === '') {
@@ -2942,7 +2966,7 @@ class WebToPay_WebClient {
                     'ssl://' . $host . ':' . $port,
                     $errno,
                     $errstr,
-                    30,
+                    min(self::CONNECT_TIMEOUT, $deadline - time()),
                     STREAM_CLIENT_CONNECT,
                     stream_context_create(array('ssl' => $this->getSslOptions($host, $caFile)))
                 );
@@ -2957,8 +2981,11 @@ class WebToPay_WebClient {
             if ($fp) {
                 return $fp;
             }
-            $errors[] = $this->describeCaFile($caFile) . ': '
-                . ($warning !== '' ? $warning : ($errstr !== '' ? $errstr : 'connection failed'));
+            $error = $warning !== '' ? $warning : ($errstr !== '' ? $errstr : 'connection failed');
+            $errors[] = $this->describeCaFile($caFile) . ': ' . $error;
+            if ($errno !== 0 || stripos($error . ' ' . $errstr, 'getaddrinfo') !== false) {
+                break;
+            }
         }
         if ($errors === array()) {
             $errors[] = 'no CA bundle is configured or readable; set the caFile option';
@@ -2968,6 +2995,13 @@ class WebToPay_WebClient {
             sprintf('Cannot connect to %s with a verified certificate: %s', $host, implode('; ', $errors)),
             WebToPayException::E_INVALID
         );
+    }
+
+    /**
+     * @return array
+     */
+    protected function getCurlNetworkErrors() {
+        return array(6, 7, 28);
     }
 
     /**

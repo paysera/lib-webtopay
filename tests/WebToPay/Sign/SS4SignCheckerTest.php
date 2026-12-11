@@ -248,13 +248,28 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
             array(array('kid' => 'k1', 'alg' => 'RS256')),
             array(array('kid' => 1, 'alg' => 'RS256', 'public_key' => $publicKey)),
             array('k1'),
-            array(array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => 'file:///etc/ssl/certs/ca-certificates.crt')),
         );
         foreach ($invalidLists as $keys) {
             $keyList = self::createKeyList($keys);
             $this->assertThrows('WebToPayException', function () use ($keyList) {
                 WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, new WebToPay_Util());
             });
+        }
+    }
+
+    public function testAKeyThatIsNotPemRefusesOnlyItsOwnKeyId() {
+        list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
+        $checker = $this->createChecker(array(
+            array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey),
+            array('kid' => 'k2', 'alg' => 'RS256', 'public_key' => 'file:///etc/ssl/certs/ca-certificates.crt'),
+        ));
+
+        $this->assertTrue($checker->checkSign(self::createSignedCallback($privateKey, 'k1')));
+        try {
+            $checker->checkSign(self::createSignedCallback($privateKey, 'k2'));
+            $this->fail('A key that is not PEM must refuse its key id');
+        } catch (WebToPay_Exception_Callback $exception) {
+            $this->assertSame('Callback signing key is not a PEM public key', $exception->getMessage());
         }
     }
 
