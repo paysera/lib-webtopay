@@ -53,3 +53,30 @@ Testing
 =======
 
     $ bash run_tests.sh
+
+Callback signatures
+-------------------
+
+From version 4.0.0 the library checks the `ss4` signature of a callback once Paysera publishes a key at
+https://www.paysera.com/download/callback-signing-keys.json (sandbox: https://sandbox.paysera.com/download/callback-signing-keys.json).
+Then a callback without a valid `ss4` is refused, and `ss1`, `ss2` and `ss3` are not checked.
+
+Before you deploy 4.0.0, set *Used documentation version* to 4.0 in your Paysera project settings. This step is required.
+With this setting, Paysera adds `ss4` to every signed callback of the project, including callbacks for payments made before the upgrade and for refunds.
+Once Paysera publishes a key, a callback without `ss4` is refused.
+Paysera retries a refused callback 1 hour, 3 hours and 1 day after the callback was created.
+A callback that is still refused after its last retry stays refused until you repeat it from the list of received payments in Paysera.
+
+A callback with `ss4` still carries `ss1` and `ss2`, and `ss3` when the payment request had version 1.9 or later.
+So other integrations of the same project that use an older version of this library keep accepting its callbacks,
+and going back to 3.x does not break callbacks: 3.x checks `ss2` or `ss3` and ignores `ss4`.
+
+Paysera builds and signs a callback again at every send, a retry included, with the key it signs with at that moment.
+When Paysera changes the key, the list holds the next key before callbacks are signed with it and keeps the previous key afterwards.
+The library downloads the key list for every callback it checks, so a key change needs no update on your side.
+
+`ss4` is the output of OpenSSL `openssl_sign` over the `data` field, in standard base64 with `+` replaced by `-`, `/` by `_` and the `=` padding kept, so a decoder must accept padding: PKCS#1 v1.5 for RS256/RS384/RS512, DER-encoded ECDSA for ES256/ES384 (not the JOSE R||S form).
+Callbacks with encrypted `data` (no signature fields) are still checked by decrypting with the project password.
+
+The key list URL can be overridden like the other routes: the `callbackSigningKeys` route or the
+`PRODUCTION_CALLBACK_SIGNING_KEYS` / `SANDBOX_CALLBACK_SIGNING_KEYS` environment variables.

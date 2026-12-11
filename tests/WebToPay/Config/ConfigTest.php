@@ -43,6 +43,7 @@ class WebToPay_ConfigTest extends TestCase
             'payment' => 'https://sandbox.paysera.com/pay/',
             'paymentMethodList' => 'https://sandbox.paysera.com/payment-methods/',
             'smsAnswer' => 'https://sandbox.paysera.com/psms/respond/',
+            'callbackSigningKeys' => 'https://sandbox.paysera.com/download/callback-signing-keys.json',
         ];
         $env = 'sandbox';
         $routes = new WebToPay_Routes($envReader, $env, $expectedDefaultRoutes);
@@ -183,6 +184,7 @@ class WebToPay_ConfigTest extends TestCase
                     'payment' => 'https://bank.paysera.com/pay/',
                     'paymentMethodList' => 'https://www.paysera.com/payment-methods/',
                     'smsAnswer' => 'https://bank.paysera.com/psms/respond/',
+                    'callbackSigningKeys' => 'https://www.paysera.com/download/callback-signing-keys.json',
                 ]
             ),
         ];
@@ -206,6 +208,7 @@ class WebToPay_ConfigTest extends TestCase
                     'payment' => 'https://sandbox.paysera.com/pay/',
                     'paymentMethodList' => 'https://sandbox.paysera.com/payment-methods/',
                     'smsAnswer' => 'https://sandbox.paysera.com/psms/respond/',
+                    'callbackSigningKeys' => 'https://sandbox.paysera.com/download/callback-signing-keys.json',
                 ]
             ),
         ];

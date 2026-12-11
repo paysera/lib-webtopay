@@ -19,6 +19,36 @@ class WebToPay_WebClient
      */
     public function get(string $uri, array $queryData = []): string
     {
+        return $this->request($uri, $queryData)['content'];
+    }
+
+    /**
+     * @param array<string, mixed> $queryData
+     *
+     * @return array{status: int, content: string}
+     * @throws WebToPayException
+     */
+    public function getWithStatus(string $uri, array $queryData = []): array
+    {
+        $response = $this->request($uri, $queryData);
+        if (preg_match('#^HTTP/\d+(?:\.\d+)?\s+(\d{3})\b#', $response['header'], $matches) !== 1) {
+            throw new WebToPayException(
+                sprintf('Cannot read the HTTP status from %s', $uri),
+                WebToPayException::E_INVALID
+            );
+        }
+
+        return ['status' => (int) $matches[1], 'content' => $response['content']];
+    }
+
+    /**
+     * @param array<string, mixed> $queryData
+     *
+     * @return array{header: string, content: string}
+     * @throws WebToPayException
+     */
+    protected function request(string $uri, array $queryData): array
+    {
         if (count($queryData) > 0) {
             $uri .= strpos($uri, '?') === false ? '?' : '&';
             $uri .= http_build_query($queryData, '', '&');
@@ -49,7 +79,6 @@ class WebToPay_WebClient
 
         $content = $this->getContentFromSocket($fp, $out);
 
-        // Separate header and content
         $parts = explode("\r\n\r\n", $content, 2);
         if (count($parts) < 2) {
             throw new WebToPayException(
@@ -60,7 +89,7 @@ class WebToPay_WebClient
 
         [$header, $content] = $parts;
 
-        return trim($content);
+        return ['header' => $header, 'content' => trim($content)];
     }
 
     /**
