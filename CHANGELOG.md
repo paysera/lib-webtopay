@@ -3,11 +3,14 @@ Version history
 Version 4.0.0 - unreleased
     * added the SS4 signature: a callback signed with a key from https://www.paysera.com/download/callback-signing-keys.json (RSA-3072 RS256 by default), identified by ss4_kid
     * BC break: once that list holds a key, only ss4 is checked; a callback without ss4 is refused, so the request can no longer choose the weaker ss2 or ss3
-    * From the project's first signed, non-test payment request sent by this version, Paysera adds ss4 to every callback of the project, including callbacks of earlier payments and refunds; if this library does not build your payment requests, set the project to security version 4.0 in Paysera before deploying
+    * set Used documentation version to 4.0 in the Paysera project settings before you deploy: with it, Paysera adds ss4 to every signed callback of the project, including callbacks of earlier payments and refunds
+    * a callback with ss4 still carries ss1, ss2 and, from request version 1.9, ss3, so older library versions on the same project and a rollback to 3.x keep accepting it
+    * if you override routes for a staging or mock setup, override the callbackSigningKeys route too; otherwise the production key list is used and callbacks signed only with ss2 or ss3 are refused once a key is published
+    * a key list entry whose public_key is not a PEM public key refuses only the callbacks signed with its kid
     * BC break: a key list that cannot be read stops the check instead of falling back to ss2 or ss3
     * a key list fetch that does not answer HTTP 200 stops the check with a WebToPayException (code E_SERVICE) that names the URL and the status, e.g. "Callback signing key list https://www.paysera.com/download/callback-signing-keys.json answered HTTP 404"
     * BC break: the OpenSSL extension is required; the MD5 SS1 fallback without OpenSSL is removed
-    * fixed src/includes.php, which included the renamed SS2SignChecker.php
+    * fixed src/includes.php, which included the renamed SS2SignChecker.php and did not include EnvReader.php
 
 Version 3.1.7 - 2026-12-03
     * Mark the $default parameter of WebToPay_EnvReader::getAsString() as explicitly nullable, removing the PHP 8.4+ deprecation notice

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 // @codeCoverageIgnoreStart
 if (!class_exists('WebToPay')) {
+    include(dirname(__FILE__) . '/WebToPay/Config/Provider/EnvReader.php');
     include(dirname(__FILE__) . '/WebToPay/Config/Routes.php');
     include(dirname(__FILE__) . '/WebToPay/Config/Config.php');
     include(dirname(__FILE__) . '/WebToPay.php');

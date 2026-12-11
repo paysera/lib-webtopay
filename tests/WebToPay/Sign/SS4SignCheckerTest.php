@@ -166,6 +166,46 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
         }
     }
 
+    public function testCheckSignUsesTheKeyNamedByTheKeyId()
+    {
+        $checker = $this->createCheckerForKeys([
+            '2026-12' => ['rsa_3072', 'RS256'],
+            '2027-06' => ['rsa_3072_other', 'RS256'],
+        ]);
+        $signedBySecondKey = ['data' => self::DATA, 'ss4' => $this->sign('rsa_3072_other', OPENSSL_ALGO_SHA256)];
+
+        $this->assertTrue($checker->checkSign($signedBySecondKey + ['ss4_kid' => '2027-06']));
+        $this->assertFalse($checker->checkSign($signedBySecondKey + ['ss4_kid' => '2026-12']));
+    }
+
+    public function testCheckSignFailsWhenDataChangedAfterSigning()
+    {
+        $checker = $this->createChecker('rsa_3072', 'RS256');
+
+        $this->assertFalse($checker->checkSign([
+            'data' => base64_encode('projectid=123&orderid=2'),
+            'ss4' => $this->sign('rsa_3072', OPENSSL_ALGO_SHA256),
+            'ss4_kid' => '2026-12',
+        ]));
+    }
+
+    public function testAKeyThatIsNotPemRefusesOnlyItsOwnKeyId()
+    {
+        $checker = WebToPay_Sign_SS4SignChecker::createFromKeyList(
+            json_encode(['keys' => [
+                ['kid' => '2026-12', 'alg' => 'RS256', 'public_key' => $this->getPublicKey('rsa_3072')],
+                ['kid' => '2027-06', 'alg' => 'RS256', 'public_key' => 'file:///etc/hostname'],
+            ]]),
+            new WebToPay_Util()
+        );
+        $signature = $this->sign('rsa_3072', OPENSSL_ALGO_SHA256);
+
+        $this->assertTrue($checker->checkSign(['data' => self::DATA, 'ss4' => $signature, 'ss4_kid' => '2026-12']));
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionMessage('Callback signing key is not a PEM public key');
+        $checker->checkSign(['data' => self::DATA, 'ss4' => $signature, 'ss4_kid' => '2027-06']);
+    }
+
     public function testCreateFromEmptyKeyListKeepsTheLegacyChecker()
     {
         $this->assertNull(WebToPay_Sign_SS4SignChecker::createFromKeyList('{"keys":[]}', new WebToPay_Util()));
@@ -173,14 +213,25 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
 
     private function createChecker(string $publishedKey, string $publishedAlgorithm): WebToPay_Sign_SS4SignChecker
     {
-        return WebToPay_Sign_SS4SignChecker::createFromKeyList(
-            json_encode(['keys' => [[
-                'kid' => '2026-12',
-                'alg' => $publishedAlgorithm,
-                'public_key' => openssl_pkey_get_details(self::$privateKeys[$publishedKey])['key'],
-            ]]]),
-            new WebToPay_Util()
-        );
+        return $this->createCheckerForKeys(['2026-12' => [$publishedKey, $publishedAlgorithm]]);
+    }
+
+    /**
+     * @param array<string, array{string, string}> $keysById
+     */
+    private function createCheckerForKeys(array $keysById): WebToPay_Sign_SS4SignChecker
+    {
+        $keys = [];
+        foreach ($keysById as $keyId => [$keyName, $algorithm]) {
+            $keys[] = ['kid' => (string) $keyId, 'alg' => $algorithm, 'public_key' => $this->getPublicKey($keyName)];
+        }
+
+        return WebToPay_Sign_SS4SignChecker::createFromKeyList(json_encode(['keys' => $keys]), new WebToPay_Util());
+    }
+
+    private function getPublicKey(string $keyName): string
+    {
+        return openssl_pkey_get_details(self::$privateKeys[$keyName])['key'];
     }
 
     private function sign(string $keyName, int $digest): string

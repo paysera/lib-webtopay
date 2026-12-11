@@ -1050,6 +1050,8 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
 
     protected const KEY_ID_PATTERN = '/^[A-Za-z0-9._-]{1,64}$/D';
 
+    protected const PEM_PUBLIC_KEY_PREFIX = '-----BEGIN PUBLIC KEY-----';
+
     /**
      * @var array<string, array{alg: string, public_key: string}>
      */
@@ -1105,7 +1107,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             if (!isset($request[$field]) || !is_string($request[$field]) || $request[$field] === '') {
                 throw new WebToPay_Exception_Callback(
                     'Not enough parameters in callback: ss4 and ss4_kid are required. '
-                    . 'Set the project to security version 4.0 in Paysera'
+                    . 'Set Used documentation version to 4.0 in your Paysera project settings'
                 );
             }
         }
@@ -1138,6 +1140,9 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      */
     protected function loadPublicKey(array $key)
     {
+        if (strpos($key['public_key'], self::PEM_PUBLIC_KEY_PREFIX) !== 0) {
+            throw new WebToPay_Exception_Callback('Callback signing key is not a PEM public key');
+        }
         $publicKey = openssl_pkey_get_public($key['public_key']);
         $details = $publicKey !== false ? openssl_pkey_get_details($publicKey) : false;
         if ($details === false || !$this->matchesAlgorithm($details, $key['alg'])) {
