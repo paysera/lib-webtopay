@@ -24,6 +24,7 @@ class WebToPay_FactoryTest extends TestCase {
         $this->factory = new WebToPay_Factory(array(
             'projectId' => '123',
             'password' => 'abc',
+            'callbackSigningKeysFile' => __DIR__ . '/../fixtures/saved-key-list.json',
         ));
         $this->factoryWithoutConfiguration = new WebToPay_Factory();
     }

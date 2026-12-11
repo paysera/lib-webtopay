@@ -63,14 +63,14 @@ class WebToPay_CallbackValidator {
 
         $data = $requestData['data'];
 
-        if (isset($requestData['ss1']) || isset($requestData['ss2'])) {
+        if (isset($requestData['ss1']) || isset($requestData['ss2']) || isset($requestData['ss4'])) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback('Invalid sign parameters, check $_GET length limit');
             }
 
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
-            if (null === $this->password) {
+            if (null === $this->password || '' === (string) $this->password) {
                 throw new WebToPay_Exception_Configuration('You have to provide project password');
             }
 

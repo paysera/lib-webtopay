@@ -18,12 +18,14 @@ class WebToPay_Factory {
                 'payment'             => 'https://bank.paysera.com/pay/',
                 'paymentMethodList'   => 'https://www.paysera.com/new/api/paymentMethods/',
                 'smsAnswer'           => 'https://bank.paysera.com/psms/respond/',
+                'callbackSigningKeys' => 'https://www.paysera.com/download/callback-signing-keys.json',
             ),
             self::ENV_SANDBOX => array(
                 'publicKey'         => 'https://sandbox.paysera.com/download/public.key',
                 'payment'           => 'https://sandbox.paysera.com/pay/',
                 'paymentMethodList' => 'https://sandbox.paysera.com/new/api/paymentMethods/',
                 'smsAnswer'         => 'https://sandbox.paysera.com/psms/respond/',
+                'callbackSigningKeys' => 'https://sandbox.paysera.com/download/callback-signing-keys.json',
             ),
         )
     );
@@ -215,8 +217,6 @@ class WebToPay_Factory {
     }
 
     /**
-     * Creates or gets signer instance. Chooses SS2 signer if openssl functions are available, SS1 in other case
-     *
      * @throws WebToPay_Exception_Configuration
      *
      * @return WebToPay_Sign_SignCheckerInterface
@@ -225,24 +225,112 @@ class WebToPay_Factory {
      */
     protected function getSigner() {
         if ($this->signer === null) {
-            if (function_exists('openssl_pkey_get_public')) {
-                $webClient = $this->getWebClient();
-                $publicKey = $webClient->get($this->getUrlBuilder()->buildForPublicKey());
-                if (!$publicKey) {
-                    throw new WebToPayException('Cannot download public key from WebToPay website');
-                }
-                $this->signer = new WebToPay_Sign_SS2SignChecker($publicKey, $this->getUtil());
-            } else {
-                if (!isset($this->configuration['password'])) {
-                    throw new WebToPay_Exception_Configuration(
-                        'You have to provide project password if OpenSSL is unavailable'
-                    );
-                }
-                $this->signer = new WebToPay_Sign_SS1SignChecker($this->configuration['password']);
+            if (!function_exists('openssl_pkey_get_public')) {
+                throw new WebToPay_Exception_Configuration(
+                    'The OpenSSL extension is required to check callback signatures'
+                );
             }
+            $this->signer = $this->createSigner();
         }
         return $this->signer;
     }
+
+    /**
+     * @return WebToPay_Sign_SignCheckerInterface
+     *
+     * @throws WebToPayException
+     */
+    protected function createSigner() {
+        $savedKeyListFile = $this->getCallbackSigningKeysFile();
+        if ($this->isCallbackSigningKeysFileConfigured() || is_file($savedKeyListFile)) {
+            return $this->createSignerFromSavedKeyList($savedKeyListFile);
+        }
+
+        $signer = WebToPay_Sign_SS4SignChecker::createFromKeyList(
+            $this->getWebClient()->getKeyMaterial($this->getCallbackSigningKeysUrl()),
+            $this->getUtil()
+        );
+
+        return $signer !== null ? $signer : $this->createLegacySigner();
+    }
+
+    /**
+     * @param string $file
+     *
+     * @return WebToPay_Sign_SS4SignChecker
+     *
+     * @throws WebToPayException
+     */
+    protected function createSignerFromSavedKeyList($file) {
+        $keyList = @file_get_contents($file);
+        if ($keyList === false) {
+            throw new WebToPayException('Cannot read the saved callback signing key list ' . $file);
+        }
+
+        $signer = WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, $this->getUtil());
+        if ($signer === null) {
+            throw new WebToPayException('The saved callback signing key list has no key: ' . $file);
+        }
+
+        return $signer;
+    }
+
+    /**
+     * @return WebToPay_Sign_SS2SignChecker
+     *
+     * @throws WebToPayException
+     */
+    protected function createLegacySigner() {
+        $publicKey = $this->getWebClient()->getKeyMaterial($this->getUrlBuilder()->buildForPublicKey());
+        if (!$publicKey) {
+            throw new WebToPayException('Cannot download public key from WebToPay website');
+        }
+
+        return new WebToPay_Sign_SS2SignChecker($publicKey, $this->getUtil());
+    }
+
+    /**
+     * @return string
+     */
+    protected function getCallbackSigningKeysFile() {
+        if ($this->isCallbackSigningKeysFileConfigured()) {
+            $file = (string) $this->configuration['callbackSigningKeysFile'];
+            if (preg_match('#^[A-Za-z][A-Za-z0-9+.-]+:#', $file) === 1) {
+                throw new WebToPay_Exception_Configuration(
+                    'The saved callback signing key list must be a local file path: ' . $file
+                );
+            }
+
+            return $file;
+        }
+
+        return WebToPay::LIBRARY_DIR . (
+            $this->environment === self::ENV_SANDBOX
+                ? '/callback-signing-keys-sandbox.json'
+                : '/callback-signing-keys.json'
+        );
+    }
+
+    /**
+     * @return boolean
+     */
+    private function isCallbackSigningKeysFileConfigured() {
+        return isset($this->configuration['callbackSigningKeysFile'])
+            && (string) $this->configuration['callbackSigningKeysFile'] !== '';
+    }
+
+    /**
+     * @return string
+     */
+    protected function getCallbackSigningKeysUrl() {
+        $routes = $this->configuration['routes'][$this->environment];
+        if (isset($routes['callbackSigningKeys'])) {
+            return $routes['callbackSigningKeys'];
+        }
+
+        return self::$defaultConfiguration['routes'][$this->environment]['callbackSigningKeys'];
+    }
+
 
     /**
      * Creates or gets web client instance
@@ -253,7 +341,9 @@ class WebToPay_Factory {
      */
     protected function getWebClient() {
         if ($this->webClient === null) {
-            $this->webClient = new WebToPay_WebClient();
+            $this->webClient = new WebToPay_WebClient(
+                isset($this->configuration['caFile']) ? (string) $this->configuration['caFile'] : null
+            );
         }
         return $this->webClient;
     }

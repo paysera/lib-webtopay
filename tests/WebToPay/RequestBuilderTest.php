@@ -69,7 +69,7 @@ class WebToPay_RequestBuilderTest extends TestCase {
             ->with(
                 'orderid=123&accepturl=http%3A%2F%2Flocal.test%2F&cancelurl=http%3A%2F%2Flocal.test%2F'
                     . '&callbackurl=http%3A%2F%2Flocal.test%2F&amount=100&some-other-parameter=abc'
-                    . '&version=1.6&projectid=123'
+                    . '&version=4.0.0&projectid=123'
             )
             ->will($this->returnValue('encoded'));
         $this->assertEquals(
@@ -92,7 +92,7 @@ class WebToPay_RequestBuilderTest extends TestCase {
         $this->util
             ->expects($this->once())
             ->method('encodeSafeUrlBase64')
-            ->with('orderid=123&version=1.6&projectid=123&repeat_request=1')
+            ->with('orderid=123&version=4.0.0&projectid=123&repeat_request=1')
             ->will($this->returnValue('encoded'));
         $this->assertEquals(
             array('data' => 'encoded', 'sign' => md5('encodedsecret')),
