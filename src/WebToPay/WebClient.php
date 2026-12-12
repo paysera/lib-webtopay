@@ -23,22 +23,27 @@ class WebToPay_WebClient
     }
 
     /**
-     * @param array<string, mixed> $queryData
-     *
-     * @return array{status: int, content: string}
+     * @throws WebToPay_Exception_Configuration
      * @throws WebToPayException
      */
-    public function getWithStatus(string $uri, array $queryData = []): array
+    public function getKeyMaterial(string $uri): string
     {
-        $response = $this->request($uri, $queryData);
-        if (preg_match('#^HTTP/\d+(?:\.\d+)?\s+(\d{3})\b#', $response['header'], $matches) !== 1) {
-            throw new WebToPayException(
-                sprintf('Cannot read the HTTP status from %s', $uri),
-                WebToPayException::E_INVALID
+        $url = parse_url($uri);
+        if (!is_array($url) || strtolower($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') === '') {
+            throw new WebToPay_Exception_Configuration(
+                sprintf('Signing keys are downloaded only over https: %s', $uri)
             );
         }
 
-        return ['status' => (int) $matches[1], 'content' => $response['content']];
+        $response = $this->request($uri, []);
+        if (preg_match('#^HTTP/\d+(?:\.\d+)? +200\b#', $response['header']) !== 1) {
+            throw new WebToPayException(
+                sprintf('%s did not answer HTTP 200: %s', $uri, strtok($response['header'], "\r\n")),
+                WebToPayException::E_SERVICE
+            );
+        }
+
+        return $response['content'];
     }
 
     /**
@@ -54,7 +59,7 @@ class WebToPay_WebClient
             $uri .= http_build_query($queryData, '', '&');
         }
         $url = parse_url($uri);
-        if ('https' === ($url['scheme'] ?? '')) {
+        if ('https' === strtolower($url['scheme'] ?? '')) {
             $host = 'ssl://' . ($url['host'] ?? '');
             $port = 443;
         } else {

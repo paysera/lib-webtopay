@@ -8,9 +8,15 @@ Version 4.0.0 - unreleased
     * if you override routes for a staging or mock setup, override the callbackSigningKeys route too; otherwise the production key list is used and callbacks signed only with ss2 or ss3 are refused once a key is published
     * a key list entry whose public_key is not a PEM public key refuses only the callbacks signed with its kid
     * BC break: a key list that cannot be read stops the check instead of falling back to ss2 or ss3
-    * a key list fetch that does not answer HTTP 200 stops the check with a WebToPayException (code E_SERVICE) that names the URL and the status, e.g. "Callback signing key list https://www.paysera.com/download/callback-signing-keys.json answered HTTP 404"
+    * the key list is downloaded like the public key since 3.1.8: over https only, and only from an HTTP 200 answer; otherwise the check stops with WebToPay_Exception_Configuration (not https) or a WebToPayException with code E_SERVICE that names the URL and the status line, e.g. "https://www.paysera.com/download/callback-signing-keys.json did not answer HTTP 200: HTTP/1.1 404 Not Found"
     * BC break: the OpenSSL extension is required; the MD5 SS1 fallback without OpenSSL is removed
     * fixed src/includes.php, which included the renamed SS2SignChecker.php and did not include EnvReader.php
+
+Version 3.1.8 - 2026-12-12
+    * Security: download the callback public key only over https. A public key route with the http scheme, with no scheme (`//host/...`) or with no host is refused with WebToPay_Exception_Configuration before any connection is made
+    * Security: accept the downloaded public key only from an HTTP 200 answer, and only when it is a PEM block that parses as a public key; otherwise WebToPayException is thrown
+    * The public key is downloaded with the new WebToPay_WebClient::getKeyMaterial(), not with get(): a web client subclass that overrides only get() no longer handles this download
+    * Use TLS for an `https` URL in any letter case (`HTTPS://...` connected to port 80 without TLS before)
 
 Version 3.1.7 - 2026-12-03
     * Mark the $default parameter of WebToPay_EnvReader::getAsString() as explicitly nullable, removing the PHP 8.4+ deprecation notice

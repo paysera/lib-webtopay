@@ -796,25 +796,13 @@ class WebToPay_Factory
             }
 
             $webClient = $this->getWebClient();
-            $keyListUrl = $this->getUrlBuilder()->buildForCallbackSigningKeys();
-            $keyListResponse = $webClient->getWithStatus($keyListUrl);
-            if ($keyListResponse['status'] !== 200) {
-                throw new WebToPayException(
-                    sprintf(
-                        'Callback signing key list %s answered HTTP %d',
-                        $keyListUrl,
-                        $keyListResponse['status']
-                    ),
-                    WebToPayException::E_SERVICE
-                );
-            }
             $this->signer = WebToPay_Sign_SS4SignChecker::createFromKeyList(
-                $keyListResponse['content'],
+                $webClient->getKeyMaterial($this->getUrlBuilder()->buildForCallbackSigningKeys()),
                 $this->getUtil()
             );
             if ($this->signer === null) {
-                $publicKey = $webClient->get($this->getUrlBuilder()->buildForPublicKey());
-                if (!$publicKey) {
+                $publicKey = $webClient->getKeyMaterial($this->getUrlBuilder()->buildForPublicKey());
+                if (strpos($publicKey, '-----BEGIN ') !== 0 || openssl_pkey_get_public($publicKey) === false) {
                     throw new WebToPayException('Cannot download public key from WebToPay website');
                 }
                 $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
@@ -2837,22 +2825,27 @@ class WebToPay_WebClient
     }
 
     /**
-     * @param array<string, mixed> $queryData
-     *
-     * @return array{status: int, content: string}
+     * @throws WebToPay_Exception_Configuration
      * @throws WebToPayException
      */
-    public function getWithStatus(string $uri, array $queryData = []): array
+    public function getKeyMaterial(string $uri): string
     {
-        $response = $this->request($uri, $queryData);
-        if (preg_match('#^HTTP/\d+(?:\.\d+)?\s+(\d{3})\b#', $response['header'], $matches) !== 1) {
-            throw new WebToPayException(
-                sprintf('Cannot read the HTTP status from %s', $uri),
-                WebToPayException::E_INVALID
+        $url = parse_url($uri);
+        if (!is_array($url) || strtolower($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') === '') {
+            throw new WebToPay_Exception_Configuration(
+                sprintf('Signing keys are downloaded only over https: %s', $uri)
             );
         }
 
-        return ['status' => (int) $matches[1], 'content' => $response['content']];
+        $response = $this->request($uri, []);
+        if (preg_match('#^HTTP/\d+(?:\.\d+)? +200\b#', $response['header']) !== 1) {
+            throw new WebToPayException(
+                sprintf('%s did not answer HTTP 200: %s', $uri, strtok($response['header'], "\r\n")),
+                WebToPayException::E_SERVICE
+            );
+        }
+
+        return $response['content'];
     }
 
     /**
@@ -2868,7 +2861,7 @@ class WebToPay_WebClient
             $uri .= http_build_query($queryData, '', '&');
         }
         $url = parse_url($uri);
-        if ('https' === ($url['scheme'] ?? '')) {
+        if ('https' === strtolower($url['scheme'] ?? '')) {
             $host = 'ssl://' . ($url['host'] ?? '');
             $port = 443;
         } else {

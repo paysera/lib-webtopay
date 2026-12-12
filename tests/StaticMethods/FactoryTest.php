@@ -42,7 +42,7 @@ class StaticMethods_FactoryCase extends AbstractTestCase
             'An empty key list keeps the legacy checker' => [
                 'responsesByUrl' => [
                     self::KEY_LIST_URL => '{"keys":[]}',
-                    self::PUBLIC_KEY_URL => "-----BEGIN CERTIFICATE-----\nlegacy\n-----END CERTIFICATE-----",
+                    self::PUBLIC_KEY_URL => $strongKey,
                 ],
                 'expectedSignerClass' => WebToPay_Sign_SSOpenSslSignChecker::class,
             ],
@@ -124,42 +124,64 @@ class StaticMethods_FactoryCase extends AbstractTestCase
                 'expectedException' => WebToPayException::class,
                 'expectedMessage' => 'Cannot download public key from WebToPay website',
             ],
+            'An empty key list and a legacy key that is not a public key stop the check' => [
+                'openSslAvailable' => true,
+                'responsesByUrl' => [
+                    self::KEY_LIST_URL => '{"keys":[]}',
+                    self::PUBLIC_KEY_URL => '<html><body>Not found</body></html>',
+                ],
+                'expectedException' => WebToPayException::class,
+                'expectedMessage' => 'Cannot download public key from WebToPay website',
+            ],
+            'An empty key list and a legacy key that is a local file path stop the check' => [
+                'openSslAvailable' => true,
+                'responsesByUrl' => [
+                    self::KEY_LIST_URL => '{"keys":[]}',
+                    self::PUBLIC_KEY_URL => 'file://' . $this->createPublicKeyFile(),
+                ],
+                'expectedException' => WebToPayException::class,
+                'expectedMessage' => 'Cannot download public key from WebToPay website',
+            ],
         ];
     }
 
     /**
-     * @dataProvider getCallbackValidatorKeyListStatusDataProvider
+     * @dataProvider getKeyDownloadsDataProvider
      */
-    public function testGetCallbackValidatorKeyListStatus(int $keyListStatus, string $expectedMessage)
+    public function testGetCallbackValidatorStopsWhenAKeyDownloadIsRefused(string $refusedUrl)
     {
         $this->mockOpenSslAvailability(true);
+        $refusal = new WebToPayException($refusedUrl . ' did not answer HTTP 200: HTTP/1.1 404 Not Found');
         $factory = $this->createFactoryWithResponses(
-            [self::KEY_LIST_URL => '<html>Not Found</html>'],
-            $keyListStatus
+            [self::KEY_LIST_URL => '{"keys":[]}', self::PUBLIC_KEY_URL => $this->createPublicKey()],
+            [$refusedUrl => $refusal]
         );
 
-        $this->expectException(WebToPayException::class);
-        $this->expectExceptionCode(WebToPayException::E_SERVICE);
-        $this->expectExceptionMessage($expectedMessage);
+        $this->expectExceptionObject($refusal);
         $factory->getCallbackValidator();
     }
 
-    public function getCallbackValidatorKeyListStatusDataProvider(): array
+    public function getKeyDownloadsDataProvider(): array
     {
         return [
-            'A missing key list names its URL and status' => [
-                'keyListStatus' => 404,
-                'expectedMessage' => 'Callback signing key list ' . self::KEY_LIST_URL . ' answered HTTP 404',
-            ],
-            'A failing key list server names its URL and status' => [
-                'keyListStatus' => 503,
-                'expectedMessage' => 'Callback signing key list ' . self::KEY_LIST_URL . ' answered HTTP 503',
-            ],
-            'A redirected key list names its URL and status' => [
-                'keyListStatus' => 301,
-                'expectedMessage' => 'Callback signing key list ' . self::KEY_LIST_URL . ' answered HTTP 301',
-            ],
+            'The key list' => [self::KEY_LIST_URL],
+            'The legacy public key' => [self::PUBLIC_KEY_URL],
         ];
+    }
+
+    private function createPublicKey(): string
+    {
+        return openssl_pkey_get_details(
+            openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048])
+        )['key'];
+    }
+
+    private function createPublicKeyFile(): string
+    {
+        $keyFile = (string) tempnam(sys_get_temp_dir(), 'webtopay-key');
+        file_put_contents($keyFile, $this->createPublicKey());
+
+        return $keyFile;
     }
 
     private function mockOpenSslAvailability(bool $available): void
@@ -172,19 +194,21 @@ class StaticMethods_FactoryCase extends AbstractTestCase
 
     /**
      * @param array<string, string> $responsesByUrl
+     * @param array<string, WebToPayException> $refusalsByUrl
      */
-    private function createFactoryWithResponses(array $responsesByUrl, int $keyListStatus = 200): WebToPay_Factory
+    private function createFactoryWithResponses(array $responsesByUrl, array $refusalsByUrl = []): WebToPay_Factory
     {
         $webClientMock = $this->createMock(WebToPay_WebClient::class);
+        $webClientMock->expects($this->never())->method('get');
         $webClientMock
-            ->method('get')
-            ->willReturnCallback(static function (string $url) use ($responsesByUrl): string {
+            ->method('getKeyMaterial')
+            ->willReturnCallback(static function (string $url) use ($responsesByUrl, $refusalsByUrl): string {
+                if (isset($refusalsByUrl[$url])) {
+                    throw $refusalsByUrl[$url];
+                }
+
                 return $responsesByUrl[$url];
             });
-        $webClientMock
-            ->method('getWithStatus')
-            ->with(self::KEY_LIST_URL)
-            ->willReturn(['status' => $keyListStatus, 'content' => $responsesByUrl[self::KEY_LIST_URL] ?? '']);
 
         $factoryMock = $this->getMockBuilder(WebToPay_Factory::class)
             ->setConstructorArgs([['projectId' => 123, 'password' => 'abc']])

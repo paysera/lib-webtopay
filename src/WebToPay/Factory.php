@@ -208,25 +208,13 @@ class WebToPay_Factory
             }
 
             $webClient = $this->getWebClient();
-            $keyListUrl = $this->getUrlBuilder()->buildForCallbackSigningKeys();
-            $keyListResponse = $webClient->getWithStatus($keyListUrl);
-            if ($keyListResponse['status'] !== 200) {
-                throw new WebToPayException(
-                    sprintf(
-                        'Callback signing key list %s answered HTTP %d',
-                        $keyListUrl,
-                        $keyListResponse['status']
-                    ),
-                    WebToPayException::E_SERVICE
-                );
-            }
             $this->signer = WebToPay_Sign_SS4SignChecker::createFromKeyList(
-                $keyListResponse['content'],
+                $webClient->getKeyMaterial($this->getUrlBuilder()->buildForCallbackSigningKeys()),
                 $this->getUtil()
             );
             if ($this->signer === null) {
-                $publicKey = $webClient->get($this->getUrlBuilder()->buildForPublicKey());
-                if (!$publicKey) {
+                $publicKey = $webClient->getKeyMaterial($this->getUrlBuilder()->buildForPublicKey());
+                if (strpos($publicKey, '-----BEGIN ') !== 0 || openssl_pkey_get_public($publicKey) === false) {
                     throw new WebToPayException('Cannot download public key from WebToPay website');
                 }
                 $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
