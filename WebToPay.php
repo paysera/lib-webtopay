@@ -38,7 +38,7 @@ class WebToPay
     /**
      * WebToPay Library version.
      */
-    public const VERSION = '3.1.7';
+    public const VERSION = '3.1.8';
 
     /**
      * Server URL where all requests should go.
@@ -1689,8 +1689,8 @@ class WebToPay_Factory
         if ($this->signer === null) {
             if (WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
                 $webClient = $this->getWebClient();
-                $publicKey = $webClient->get($this->getUrlBuilder()->buildForPublicKey());
-                if (!$publicKey) {
+                $publicKey = $webClient->getKeyMaterial($this->getUrlBuilder()->buildForPublicKey());
+                if (strpos($publicKey, '-----BEGIN ') !== 0 || openssl_pkey_get_public($publicKey) === false) {
                     throw new WebToPayException('Cannot download public key from WebToPay website');
                 }
                 $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
@@ -2523,12 +2523,47 @@ class WebToPay_WebClient
      */
     public function get(string $uri, array $queryData = []): string
     {
+        return $this->request($uri, $queryData)['content'];
+    }
+
+    /**
+     * @throws WebToPay_Exception_Configuration
+     * @throws WebToPayException
+     */
+    public function getKeyMaterial(string $uri): string
+    {
+        $url = parse_url($uri);
+        if (!is_array($url) || strtolower($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') === '') {
+            throw new WebToPay_Exception_Configuration(
+                sprintf('Signing keys are downloaded only over https: %s', $uri)
+            );
+        }
+
+        $response = $this->request($uri, []);
+        if (preg_match('#^HTTP/\d+(?:\.\d+)? +200\b#', $response['header']) !== 1) {
+            throw new WebToPayException(
+                sprintf('%s did not answer HTTP 200: %s', $uri, strtok($response['header'], "\r\n")),
+                WebToPayException::E_SERVICE
+            );
+        }
+
+        return $response['content'];
+    }
+
+    /**
+     * @param array<string, mixed> $queryData
+     *
+     * @return array{header: string, content: string}
+     * @throws WebToPayException
+     */
+    protected function request(string $uri, array $queryData): array
+    {
         if (count($queryData) > 0) {
             $uri .= strpos($uri, '?') === false ? '?' : '&';
             $uri .= http_build_query($queryData, '', '&');
         }
         $url = parse_url($uri);
-        if ('https' === ($url['scheme'] ?? '')) {
+        if ('https' === strtolower($url['scheme'] ?? '')) {
             $host = 'ssl://' . ($url['host'] ?? '');
             $port = 443;
         } else {
@@ -2553,7 +2588,6 @@ class WebToPay_WebClient
 
         $content = $this->getContentFromSocket($fp, $out);
 
-        // Separate header and content
         $parts = explode("\r\n\r\n", $content, 2);
         if (count($parts) < 2) {
             throw new WebToPayException(
@@ -2564,7 +2598,7 @@ class WebToPay_WebClient
 
         [$header, $content] = $parts;
 
-        return trim($content);
+        return ['header' => $header, 'content' => trim($content)];
     }
 
     /**
