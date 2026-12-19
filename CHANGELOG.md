@@ -1,5 +1,17 @@
 Version history
 ===============
+Version 4.0.0 - unreleased
+    * added the SS4 signature: a callback signed with a key from https://www.paysera.com/download/callback-signing-keys.json (RSA-3072 RS256 by default), identified by ss4_kid
+    * BC break: once that list holds a key, only ss4 is checked; a callback without ss4 is refused, so the request can no longer choose the weaker ss2 or ss3
+    * set Used documentation version to 4.0 in the Paysera project settings before you deploy: with it, Paysera adds ss4 to every signed callback of the project, including callbacks of earlier payments and refunds
+    * a callback with ss4 still carries ss1, ss2 and, from request version 1.9, ss3, so older library versions on the same project and a rollback to 3.x keep accepting it
+    * if you override routes for a staging or mock setup, override the callbackSigningKeys route too; otherwise the production key list is used and callbacks signed only with ss2 or ss3 are refused once a key is published
+    * a key list entry whose public_key is not a PEM public key refuses only the callbacks signed with its kid
+    * BC break: a key list that cannot be read stops the check instead of falling back to ss2 or ss3
+    * the key list is downloaded like the public key since 3.1.8: over https only, and only from an HTTP 200 answer; otherwise the check stops with WebToPay_Exception_Configuration (not https) or a WebToPayException with code E_SERVICE that names the URL and the status line, e.g. "https://www.paysera.com/download/callback-signing-keys.json did not answer HTTP 200: HTTP/1.1 404 Not Found"
+    * BC break: the OpenSSL extension is required; the MD5 SS1 fallback without OpenSSL is removed
+    * fixed src/includes.php, which included the renamed SS2SignChecker.php and did not include EnvReader.php
+
 Version 3.1.8 - 2026-12-12
     * Security: download the callback public key only over https. A public key route with the http scheme, with no scheme (`//host/...`) or with no host is refused with WebToPay_Exception_Configuration before any connection is made
     * Security: accept the downloaded public key only from an HTTP 200 answer, and only when it is a PEM block that parses as a public key; otherwise WebToPayException is thrown

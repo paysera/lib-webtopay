@@ -64,6 +64,14 @@ class WebToPay_CallbackValidatorTest extends TestCase
                 'ss3' => 'zxcvb',
             ],
         ];
+
+        yield 'ss4' => [
+            'request' => [
+                'data' => 'abcdef',
+                'ss4' => 'zxcvb',
+                'ss4_kid' => '2026-12',
+            ],
+        ];
     }
 
     /**
