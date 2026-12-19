@@ -60,7 +60,62 @@ class StaticMethods_FactoryCase extends AbstractTestCase
      * @throws WebToPayException
      * @throws WebToPay_Exception_Configuration
      */
-    public function testGetCallbackValidator_CorrectConfiguration_OpenSslExists_NoPublicKey()
+    public function getDownloadsThatAreNotPublicKeys(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'html page' => ['<html><body>Not found</body></html>'];
+        yield 'broken PEM' => ["-----BEGIN PUBLIC KEY-----\nnot base64\n-----END PUBLIC KEY-----"];
+        $keyFile = (string) tempnam(sys_get_temp_dir(), 'webtopay-key');
+        file_put_contents($keyFile, $this->createPublicKey());
+        yield 'path to a local public key file' => ['file://' . $keyFile];
+    }
+
+    /**
+     * @throws ReflectionException
+     * @throws WebToPayException
+     * @throws WebToPay_Exception_Configuration
+     */
+    public function testGetCallbackValidator_CorrectConfiguration_OpenSslExists_DownloadedPublicKey()
+    {
+        $functionsMock = Mockery::mock('alias:' . WebToPay_Functions::class);
+        $functionsMock->shouldReceive('function_exists')
+            ->with('openssl_pkey_get_public')
+            ->andReturn(true);
+
+        $webClientMock = $this->createMock(WebToPay_WebClient::class);
+        $webClientMock->expects($this->never())->method('get');
+        $webClientMock->expects($this->once())
+            ->method('getKeyMaterial')
+            ->with('https://www.paysera.com/download/public.key')
+            ->willReturn($this->createPublicKey());
+
+        $factoryMock = $this->getMockBuilder(WebToPay_Factory::class)
+            ->setConstructorArgs([['projectId' => 123, 'password' => 'abc']])
+            ->onlyMethods(['getWebClient'])
+            ->getMock();
+        $factoryMock->method('getWebClient')->willReturn($webClientMock);
+
+        $validator = $factoryMock->getCallbackValidator();
+
+        $reflectionProperty = (new ReflectionClass($validator))->getProperty('signer');
+        $reflectionProperty->setAccessible(true);
+        $this->assertInstanceOf(WebToPay_Sign_SSOpenSslSignChecker::class, $reflectionProperty->getValue($validator));
+    }
+
+    private function createPublicKey(): string
+    {
+        return openssl_pkey_get_details(
+            openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048])
+        )['key'];
+    }
+
+    /**
+     * @dataProvider getDownloadsThatAreNotPublicKeys
+     *
+     * @throws WebToPayException
+     * @throws WebToPay_Exception_Configuration
+     */
+    public function testGetCallbackValidator_CorrectConfiguration_OpenSslExists_NoPublicKey(string $download)
     {
         $functionsMock = Mockery::mock('alias:' . WebToPay_Functions::class);
         $functionsMock->shouldReceive('function_exists')
@@ -69,8 +124,9 @@ class StaticMethods_FactoryCase extends AbstractTestCase
 
         $webClientMock = $this->createMock(WebToPay_WebClient::class);
         $webClientMock->expects($this->once())
-            ->method('get')
-            ->willReturn('');
+            ->method('getKeyMaterial')
+            ->with('https://www.paysera.com/download/public.key')
+            ->willReturn($download);
 
         $factoryMock = $this->getMockBuilder(WebToPay_Factory::class)
             ->setConstructorArgs([['projectId' => 123, 'password' => 'abc']])

@@ -1,5 +1,11 @@
 Version history
 ===============
+Version 3.1.8 - 2026-12-12
+    * Security: download the callback public key only over https. A public key route with the http scheme, with no scheme (`//host/...`) or with no host is refused with WebToPay_Exception_Configuration before any connection is made
+    * Security: accept the downloaded public key only from an HTTP 200 answer, and only when it is a PEM block that parses as a public key; otherwise WebToPayException is thrown
+    * The public key is downloaded with the new WebToPay_WebClient::getKeyMaterial(), not with get(): a web client subclass that overrides only get() no longer handles this download
+    * Use TLS for an `https` URL in any letter case (`HTTPS://...` connected to port 80 without TLS before)
+
 Version 3.1.7 - 2026-12-03
     * Mark the $default parameter of WebToPay_EnvReader::getAsString() as explicitly nullable, removing the PHP 8.4+ deprecation notice
     * Set WebToPay::VERSION in src/WebToPay.php to the package version (it still said 3.1.5 in 3.1.6)
