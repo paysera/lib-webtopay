@@ -4,7 +4,7 @@ Version 4.0.0 - unreleased
     * added the SS4 signature: a callback signed with a key from https://www.paysera.com/download/callback-signing-keys.json (RSA-3072 RS256 by default), identified by ss4_kid
     * BC break: once that list holds a key, only ss4 is checked; a callback without ss4 is refused, so the request can no longer choose the weaker ss2 or ss3
     * set Used documentation version to 4.0 in the Paysera project settings before you deploy: with it, Paysera adds ss4 to every signed callback of the project, including callbacks of earlier payments and refunds
-    * a callback with ss4 still carries ss1, ss2 and, from request version 1.9, ss3, so older library versions on the same project and a rollback to 3.x keep accepting it
+    * until 2027-06-30, Paysera sends ss1, ss2 and ss3 beside ss4 for callbacks that have not switched to strong callbacks; after the project is marked for strong callbacks, it may omit the legacy signatures immediately, including for SMS callbacks and callbacks without a request version, so all shared-project integrations must upgrade before the switch and a 3.x rollback can break callbacks
     * if you override routes for a staging or mock setup, override the callbackSigningKeys route too; otherwise the production key list is used and callbacks signed only with ss2 or ss3 are refused once a key is published
     * a key list entry whose public_key is not a PEM public key refuses only the callbacks signed with its kid
     * BC break: a key list that cannot be read stops the check instead of falling back to ss2 or ss3

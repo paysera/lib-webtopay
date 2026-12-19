@@ -67,9 +67,10 @@ Once Paysera publishes a key, a callback without `ss4` is refused.
 Paysera retries a refused callback 1 hour, 3 hours and 1 day after the callback was created.
 A callback that is still refused after its last retry stays refused until you repeat it from the list of received payments in Paysera.
 
-A callback with `ss4` still carries `ss1` and `ss2`, and `ss3` when the payment request had version 1.9 or later.
-So other integrations of the same project that use an older version of this library keep accepting its callbacks,
-and going back to 3.x does not break callbacks: 3.x checks `ss2` or `ss3` and ignores `ss4`.
+Until 2027-06-30, Paysera still sends `ss1`, `ss2` and `ss3` beside `ss4` for callbacks that have not switched to strong callbacks.
+Once the project is marked for strong callbacks, Paysera may omit those legacy signatures immediately, including for SMS callbacks and callbacks whose request has no version.
+Upgrade every integration on a shared project to 4.0.0 before setting *Used documentation version* to 4.0.
+A rollback to 3.x can break callbacks after that switch because 3.x checks `ss2` or `ss3` and ignores `ss4`.
 
 Paysera builds and signs a callback again at every send, a retry included, with the key it signs with at that moment.
 When Paysera changes the key, the list holds the next key before callbacks are signed with it and keeps the previous key afterwards.
