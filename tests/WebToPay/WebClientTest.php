@@ -224,6 +224,18 @@ class WebToPay_WebClientTest extends TestCase
         }
     }
 
+    public function testCompleteBodyDoesNotWaitForConnectionClose(): void
+    {
+        [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $body = str_repeat('x', 10000);
+        fwrite($peer, "HTTP/1.1 200 OK\r\ncontent-length: 10000\r\nConnection: keep-alive\r\n\r\n" . $body);
+        try {
+            $this->assertSame($body, $this->clientWithSocket($socket)->getKeyMaterial('https://example.com/keys'));
+        } finally {
+            fclose($peer);
+        }
+    }
+
     public function testEarlyEofWithIncompleteBodyIsAServiceError(): void
     {
         [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);

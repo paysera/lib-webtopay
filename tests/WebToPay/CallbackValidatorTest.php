@@ -69,6 +69,14 @@ class WebToPay_CallbackValidatorTest extends TestCase
         $this->validator->validateAndParseData(['data' => null]);
     }
 
+    public function testDirectValidatorRejectsAnEmptyPasswordBeforeDecryption(): void
+    {
+        $validator = new WebToPay_CallbackValidator(123, $this->signer, $this->util, '');
+        $this->util->expects($this->never())->method('decryptGCM');
+        $this->expectException(WebToPay_Exception_Configuration::class);
+        $validator->validateAndParseData(['data' => 'encoded']);
+    }
+
     public function testNullSignaturesLeaveEncryptedDataUnsigned(): void
     {
         $this->signer->expects($this->never())->method('checkSign');

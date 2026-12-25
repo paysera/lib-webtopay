@@ -141,6 +141,28 @@ class StaticMethods_WebToPayCase extends AbstractTestCase
         WebToPay::validateAndParseData($request, 123, 'password');
     }
 
+    public function testSmsFailureLogsTheReasonWithoutTheResponseOrMessage(): void
+    {
+        $log = tempnam(sys_get_temp_dir(), 'webtopay');
+        $sender = $this->createMock(WebToPay_SmsAnswerSender::class);
+        $sender->method('sendAnswer')->willThrowException(
+            new WebToPayException('Error: private response', WebToPayException::E_SMS_ANSWER)
+        );
+        $this->factoryMock->shouldReceive('getSmsAnswerSender')->once()->andReturn($sender);
+        try {
+            /** @phpstan-ignore-next-line */
+            WebToPay::smsAnswer(['id' => 42, 'msg' => 'private text', 'sign_password' => 'private key', 'log' => $log]);
+            $this->fail('Expected an SMS failure');
+        } catch (WebToPayException $e) {
+            $entry = file_get_contents($log);
+            $this->assertStringContainsString('SMS ANSWER id=42', $entry);
+            $this->assertStringContainsString('SMS service rejected the answer', $entry);
+            $this->assertStringNotContainsString('private', $entry);
+        } finally {
+            unlink($log);
+        }
+    }
+
     public function testInvalidSignatureIsRefusedBeforeLoadingKeys(): void
     {
         $this->factoryMock->shouldNotReceive('getCallbackValidator');

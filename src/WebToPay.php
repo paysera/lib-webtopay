@@ -82,8 +82,10 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function buildRequest(array $data): array
-    {
+    public static function buildRequest(
+        #[\SensitiveParameter]
+        array $data
+    ): array {
         self::checkRequiredParameters($data);
 
         $password = $data['sign_password'];
@@ -113,8 +115,11 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function redirectToPayment(array $data, bool $exit = false): void
-    {
+    public static function redirectToPayment(
+        #[\SensitiveParameter]
+        array $data,
+        bool $exit = false
+    ): void {
         self::checkRequiredParameters($data);
 
         $password = $data['sign_password'];
@@ -164,8 +169,10 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function buildRepeatRequest(array $data): array
-    {
+    public static function buildRepeatRequest(
+        #[\SensitiveParameter]
+        array $data
+    ): array {
         if (!isset($data['sign_password']) || !isset($data['projectid']) || !isset($data['orderid'])) {
             throw new WebToPayException('sign_password, projectid or orderid is not provided');
         }
@@ -269,7 +276,11 @@ class WebToPay
 
         } catch (WebToPayException $e) {
             if ($logFile) {
-                self::log('ERR', $logEntry . ' ' . get_class($e) . ' ' . $e->getCode(), $logFile);
+                $reason = [
+                    WebToPayException::E_SMS_ANSWER => 'SMS service rejected the answer',
+                    WebToPayException::E_SERVICE => 'SMS request failed, delivery unknown',
+                ][$e->getCode()] ?? 'SMS answer failed';
+                self::log('ERR', $logEntry . ' ' . get_class($e) . ' ' . $e->getCode() . ' ' . $reason, $logFile);
             }
             throw $e;
         }
@@ -328,8 +339,10 @@ class WebToPay
      *
      * @throws WebToPayException
      */
-    protected static function checkRequiredParameters(array $data): void
-    {
+    protected static function checkRequiredParameters(
+        #[\SensitiveParameter]
+        array $data
+    ): void {
         if (!isset($data['sign_password']) || !isset($data['projectid'])) {
             throw new WebToPayException('sign_password or projectid is not provided');
         }

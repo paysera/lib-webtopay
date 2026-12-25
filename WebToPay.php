@@ -86,8 +86,10 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function buildRequest(array $data): array
-    {
+    public static function buildRequest(
+        #[\SensitiveParameter]
+        array $data
+    ): array {
         self::checkRequiredParameters($data);
 
         $password = $data['sign_password'];
@@ -117,8 +119,11 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function redirectToPayment(array $data, bool $exit = false): void
-    {
+    public static function redirectToPayment(
+        #[\SensitiveParameter]
+        array $data,
+        bool $exit = false
+    ): void {
         self::checkRequiredParameters($data);
 
         $password = $data['sign_password'];
@@ -168,8 +173,10 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function buildRepeatRequest(array $data): array
-    {
+    public static function buildRepeatRequest(
+        #[\SensitiveParameter]
+        array $data
+    ): array {
         if (!isset($data['sign_password']) || !isset($data['projectid']) || !isset($data['orderid'])) {
             throw new WebToPayException('sign_password, projectid or orderid is not provided');
         }
@@ -273,7 +280,11 @@ class WebToPay
 
         } catch (WebToPayException $e) {
             if ($logFile) {
-                self::log('ERR', $logEntry . ' ' . get_class($e) . ' ' . $e->getCode(), $logFile);
+                $reason = [
+                    WebToPayException::E_SMS_ANSWER => 'SMS service rejected the answer',
+                    WebToPayException::E_SERVICE => 'SMS request failed, delivery unknown',
+                ][$e->getCode()] ?? 'SMS answer failed';
+                self::log('ERR', $logEntry . ' ' . get_class($e) . ' ' . $e->getCode() . ' ' . $reason, $logFile);
             }
             throw $e;
         }
@@ -332,8 +343,10 @@ class WebToPay
      *
      * @throws WebToPayException
      */
-    protected static function checkRequiredParameters(array $data): void
-    {
+    protected static function checkRequiredParameters(
+        #[\SensitiveParameter]
+        array $data
+    ): void {
         if (!isset($data['sign_password']) || !isset($data['projectid'])) {
             throw new WebToPayException('sign_password or projectid is not provided');
         }
@@ -1257,7 +1270,7 @@ class WebToPay_CallbackValidator
 
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
-            if (null === $this->password) {
+            if ($this->password === null || $this->password === '') {
                 throw new WebToPay_Exception_Configuration('You have to provide project password');
             }
 
@@ -2860,7 +2873,6 @@ class WebToPay_WebClient
 
     /**
      * Gets page contents by specified URI. Adds query data if provided to the URI
-     * Ignores status code of the response and header fields
      *
      * @param string $uri
      * @param array<string, mixed> $queryData
@@ -2953,13 +2965,19 @@ class WebToPay_WebClient
         }
 
         [$header, $content] = $parts;
-        if (preg_match('/^Content-Length:[ \t]*(\d+)[ \t]*\r?$/im', $header, $matches)
-            && (int) $matches[1] !== strlen($content)
-        ) {
+        $length = $this->contentLength($header);
+        if ($length !== null && $length !== strlen($content)) {
             throw new WebToPayException('Incorrect HTTP response length from ' . $authority, WebToPayException::E_SERVICE);
         }
 
         return ['header' => $header, 'content' => trim($content)];
+    }
+
+    private function contentLength(string $header): ?int
+    {
+        return preg_match('/^Content-Length:[ \t]*(\d+)[ \t]*\r?$/im', $header, $matches)
+            ? (int) $matches[1]
+            : null;
     }
 
     /**
@@ -2972,9 +2990,22 @@ class WebToPay_WebClient
      */
     protected function openSocket(string $host, int $port, &$errno, &$errstr, float $timeout = 30)
     {
-        $fp = @fsockopen($host, $port, $errno, $errstr, $timeout);
-        if (!$fp && !$errstr) {
-            $errstr = $this->socketWarning('fsockopen');
+        $warnings = [];
+        set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+            if (strpos($message, 'fsockopen(') !== 0) {
+                return false;
+            }
+            $warnings[] = $message;
+
+            return true;
+        }, E_WARNING);
+        try {
+            $fp = fsockopen($host, $port, $errno, $errstr, $timeout);
+        } finally {
+            restore_error_handler();
+        }
+        if (!$fp && $warnings !== []) {
+            $errstr = str_replace(["\r", "\n"], ' ', implode(' ', array_unique($warnings)));
         }
 
         return $fp;
@@ -3014,6 +3045,8 @@ class WebToPay_WebClient
             }
 
             $content = '';
+            $headerEnd = false;
+            $bodyLength = null;
             while (!feof($fp)) {
                 $this->setRemainingTimeout($fp, $deadline);
                 $chunk = @fread($fp, 8192);
@@ -3027,7 +3060,18 @@ class WebToPay_WebClient
                         WebToPayException::E_SERVICE
                     );
                 }
+                $offset = max(0, strlen($content) - 3);
                 $content .= $chunk;
+                if ($headerEnd === false) {
+                    $headerEnd = strpos($content, "\r\n\r\n", $offset);
+                    if ($headerEnd === false) {
+                        continue;
+                    }
+                    $bodyLength = $this->contentLength(substr($content, 0, $headerEnd));
+                }
+                if ($bodyLength !== null && strlen($content) - $headerEnd - 4 >= $bodyLength) {
+                    break;
+                }
             }
 
             return $content;
