@@ -39,8 +39,7 @@ composer require webtopay/libwebtopay:"^4.0"
 
 Version 4.0.0 requires PHP 7.4 or later with OpenSSL and JSON. For the older API on PHP 5.4.8 or later, use the 1.10.0 line when available.
 
-Testing
-=======
+## Testing
 
     $ bash run_tests.sh
 
