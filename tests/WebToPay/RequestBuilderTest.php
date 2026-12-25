@@ -505,7 +505,7 @@ class WebToPay_RequestBuilderTest extends TestCase
     public function testRepeatKeepsStringOrderIdsUnchanged(): void
     {
         $util = new WebToPay_Util();
-        foreach (['123', '00123', 'shop-A/123'] as $orderId) {
+        foreach (['123', '00123', 'shop-A/123', str_repeat('a', 40)] as $orderId) {
             $request = WebToPay::buildRepeatRequest([
                 'projectid' => 123,
                 'sign_password' => 'secret',
@@ -514,6 +514,18 @@ class WebToPay_RequestBuilderTest extends TestCase
             parse_str($util->decodeSafeUrlBase64($request['data']), $fields);
             $this->assertSame($orderId, $fields['orderid']);
             $this->assertSame('1', $fields['repeat_request']);
+        }
+    }
+
+    public function testRepeatRejectsAnOversizedOrderIdBeforeEncoding(): void
+    {
+        $this->util->expects($this->never())->method('encodeSafeUrlBase64');
+        try {
+            $this->builder->buildRepeatRequest(str_repeat('a', 41));
+            $this->fail('Accepted an order ID longer than 40 bytes');
+        } catch (WebToPay_Exception_Validation $exception) {
+            $this->assertSame(WebToPayException::E_MAXLEN, $exception->getCode());
+            $this->assertSame('orderid', $exception->getField());
         }
     }
 

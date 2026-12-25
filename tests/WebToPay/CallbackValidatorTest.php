@@ -90,13 +90,6 @@ class WebToPay_CallbackValidatorTest extends TestCase
         }
     }
 
-    public function testNonemptyFieldStillRequiresSignatureVerification(): void
-    {
-        foreach (['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'] as $field) {
-            $this->assertTrue(WebToPay_CallbackValidator::hasSignatureField([$field => '0'] + ['ss4' => '']));
-        }
-    }
-
     public function testStaticMethodChecksDataBeforeBuildingValidator(): void
     {
         $this->expectException(WebToPay_Exception_Callback::class);
@@ -106,6 +99,12 @@ class WebToPay_CallbackValidatorTest extends TestCase
 
     public function getRequestDataForCheckingSign(): iterable
     {
+        foreach (['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'] as $field) {
+            yield $field . ' contains zero' => [
+                'request' => [$field => '0'] + ['data' => 'encoded', 'ss4' => ''],
+            ];
+        }
+
         yield 'ss1' => [
             'request' => [
                 'data' => 'abcdef',
@@ -150,6 +149,7 @@ class WebToPay_CallbackValidatorTest extends TestCase
      */
     public function testValidateAndParseDataWithInvalidSign(array $request): void
     {
+        $this->util->expects($this->never())->method('decryptGCM');
         $this->signer->expects($this->once())
             ->method('checkSign')
             ->with($request)
