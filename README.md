@@ -51,10 +51,12 @@ For a signed callback the library checks only `ss4` against the key identified b
 ### Switch a project to ss4
 
 1. **Prepare every integration that shares the project ID.** Stage an ss4 handler for every shop, worker, and refund endpoint before changing the setting or sending any live 4.0 request. Use the 4.0.0 line, the 1.10.0 line for the older API, or a compatible custom handler. Check the release is available before installing it.
-2. **Test in the sandbox.** If your project uses encryption, verify decryption instead of looking for signatures. Otherwise, verify that a signed payment callback contains `data`, `ss4`, and `ss4_kid`, that the ID appears in the sandbox list, and that `validateAndParseData()` succeeds. Check the order, amount, currency, test flag, and status. Confirm payments only from a validated server callback. Signed return data at `accepturl` follows the same signature rules, but a browser return can be missing and Paysera does not retry it.
+2. **Test Checkout Classic on production.** Enable *Allow test payments* in the project. Use the normal payment page redirect with `test=1` and send the callback to the prepared handler. Keep `useSandbox` off. Test requests do not set the automatic mark.
+   - For signed callbacks, check that `data`, `ss4`, and `ss4_kid` arrive, that the ID appears in the production key list, and that `validateAndParseData()` succeeds. For encrypted callbacks, verify decryption instead.
+   - Match the order ID, amount, currency, and test flag against your records. Accept `test=1` only for an order created as a test. Never fulfil a live order from a test callback, even with status 1.
 3. **Save *Used documentation version* as 4.0** in the Paysera project settings. If the option is unavailable, postpone the switch. This setting covers earlier payments, repeat requests, refunds, and retries that could otherwise lack `ss4`.
-4. **Immediately activate all prepared handlers.** Either order can leave a gap in which a handler refuses callbacks. Keep the gap shorter than the remaining retry window. Paysera normally retries payment and refund callbacks 15 minutes, 1 hour, 3 hours and 1 day after creation. An older callback may already be on its last attempt.
-5. **Verify delivery** on every integration as in step 2, using the production list for signed callbacks. Check *Received payments* in Paysera and repeat any refused callbacks. Make processing safe to repeat and return HTTP 200 with the body `OK` after processing.
+4. **Immediately activate all prepared handlers.** A handler may refuse callbacks between steps 3 and 4. Keep the gap shorter than the remaining retry window. Paysera normally retries payment and refund callbacks 15 minutes, 1 hour, 3 hours, and 1 day after creation. An older callback may already be on its last attempt.
+5. **Verify delivery** on every integration as in step 2. For live orders, omit `test` or set it to `0`. Confirm payment only from a validated server callback with status 1. Signed return data at `accepturl` follows the same signature rules, but the buyer may never return and Paysera does not retry the redirect. Check *Received payments* in Paysera and repeat any refused callbacks. Make processing safe to repeat and return HTTP 200 with the body `OK` after processing.
 
 ### What changes on a shared project
 
@@ -66,15 +68,17 @@ While Paysera still sends legacy signatures, signed callbacks for requests from 
 
 ### Keys and errors
 
-Use the [production key list](https://www.paysera.com/download/callback-signing-keys.json) for live payments and the [sandbox list](https://sandbox.paysera.com/download/callback-signing-keys.json) for sandbox payments. Treat them as separate trust sources. Paysera rebuilds and signs each signed callback on retry with the sender's current key. During rotation, the next public key is listed before use and the previous one stays listed during the transition.
+Use the [production key list](https://www.paysera.com/download/callback-signing-keys.json) for both test and live Checkout Classic payments. Paysera rebuilds and signs each signed callback on retry with the sender's current key. During rotation, the next public key is listed before use and the previous one stays listed during the transition.
 
 Call `getCallbackValidator()` for each callback. Each call reads the list again. A validator you keep between calls still has its original keys. An empty or unusable list stops validation, even for an encrypted callback. A malformed or duplicate key cannot be used, but other valid key IDs still work. There is no fallback to `public.key`.
 
 Catch `WebToPayException` and alert on key errors. A download failure or unusable remote list raises `E_SERVICE`. Retry after the service recovers. Log the error class and code privately. Keep passwords, callback data and signatures out of logs and public responses.
 
-### Sandbox
+### Separately configured sandbox
 
-Static calls use production by default. Select the sandbox on the factory for both the payment request and the callback. Use the corresponding sandbox credentials in both endpoints.
+Checkout Classic does not support `sandbox.paysera.com` for merchant testing. Use `test=1` on production as described above.
+
+Only use the following configuration if you have separate sandbox access. Use sandbox credentials and the [sandbox key list](https://sandbox.paysera.com/download/callback-signing-keys.json) for that environment. Static calls use production by default. Select the sandbox on the factory for both the payment request and the callback.
 
 ```php
 $factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
