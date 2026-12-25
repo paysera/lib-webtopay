@@ -99,6 +99,12 @@ class WebToPay_Factory {
         return $this;
     }
 
+    public function validateAndParseData(array $query) {
+        WebToPay_CallbackValidator::preflight($query);
+
+        return $this->getCallbackValidator()->validateAndParseData($query);
+    }
+
     /**
      * @return WebToPay_CallbackValidator
      *
@@ -221,6 +227,7 @@ class WebToPay_Factory {
      */
     protected function createSigner() {
         $savedKeyListFile = $this->getCallbackSigningKeysFile();
+        clearstatcache(true, $savedKeyListFile);
         if ($this->isCallbackSigningKeysFileConfigured() || is_file($savedKeyListFile)) {
             return $this->createSignerFromSavedKeyList($savedKeyListFile);
         }
@@ -239,8 +246,15 @@ class WebToPay_Factory {
      * @throws WebToPayException
      */
     protected function createSignerFromSavedKeyList($file) {
-        $keyList = @file_get_contents($file);
+        $stream = @fopen($file, 'rb');
+        $keyList = false;
+        if ($stream !== false) {
+            $metadata = fstat($stream);
+            $keyList = @stream_get_contents($stream);
+            fclose($stream);
+        }
         if ($keyList === false) {
+            clearstatcache(true, $file);
             $reason = is_file($file) ? 'File is unreadable' : 'File is missing or not a regular file';
             throw new WebToPay_Exception_Configuration(
                 'Cannot read the saved callback signing key list',
@@ -250,7 +264,11 @@ class WebToPay_Factory {
         }
 
         try {
-            return WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, $this->getUtil());
+            return WebToPay_Sign_SS4SignChecker::createFromKeyList(
+                $keyList,
+                $this->getUtil(),
+                isset($metadata['mtime']) ? $metadata['mtime'] : null
+            );
         } catch (WebToPayException $exception) {
             throw new WebToPay_Exception_Configuration('Invalid saved callback signing key list', 0, $exception);
         }
@@ -267,10 +285,13 @@ class WebToPay_Factory {
             if ($file === '') {
                 throw new WebToPay_Exception_Configuration('No saved key list configured for ' . $this->environment);
             }
-            if ($production !== '' && $sandbox !== '' && ($production === $sandbox
-                || (realpath($production) !== false && realpath($production) === realpath($sandbox)))
-            ) {
-                throw new WebToPay_Exception_Configuration('Use different key list files for production and sandbox');
+            if ($production !== '' && $sandbox !== '') {
+                clearstatcache(true, $production);
+                clearstatcache(true, $sandbox);
+                $productionPath = realpath($production);
+                if ($production === $sandbox || ($productionPath !== false && $productionPath === realpath($sandbox))) {
+                    throw new WebToPay_Exception_Configuration('Use different key list files for production and sandbox');
+                }
             }
 
             return $file;

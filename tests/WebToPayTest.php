@@ -18,7 +18,7 @@ class WebToPayTest extends TestCase {
             array(array('data' => 'x', 'ss2' => 'y'), $missingSignature),
             array(array('data' => 'x', 'ss4_kid' => 'k1', 'ss4' => null), $missingSignature),
             array(array('data' => 'x', 'ss4' => 'YQ=='), 'Missing callback field: ss4_kid'),
-            array(array('data' => 'x', 'ss4' => '', 'ss4_kid' => 'k1'), 'Invalid callback field: ss4'),
+            array(array('data' => 'x', 'ss4' => '', 'ss4_kid' => 'k1'), $missingSignature),
             array(array('data' => 'x', 'ss4' => '!a', 'ss4_kid' => 'k1'), 'Invalid callback field: ss4'),
             array(array('data' => 'x', 'ss4' => 'YQ==', 'ss4_kid' => 'k 1'), 'Malformed callback signing key id'),
         ) as $case) {
@@ -45,6 +45,40 @@ class WebToPayTest extends TestCase {
                 $this->assertSame('You have to provide project ID', $exception->getMessage());
             }
         }
+    }
+
+    public function testCheckResponseAcceptsOnlyConfirmedPaymentsAndSmsAndLogsEachResultOnce() {
+        $dir = sys_get_temp_dir() . '/webtopay-check-' . bin2hex(openssl_random_pseudo_bytes(16));
+        mkdir($dir, 0700);
+        $source = dirname(__DIR__) . '/src';
+        foreach (array('includes.php', 'WebToPay.php', 'WebToPayException.php') as $file) {
+            copy($source . '/' . $file, $dir . '/' . $file);
+        }
+        symlink($source . '/WebToPay', $dir . '/WebToPay');
+        $command = escapeshellarg(PHP_BINARY) . ' -d date.timezone=UTC '
+            . escapeshellarg(__DIR__ . '/fixtures/check-response.php') . ' ' . escapeshellarg($dir);
+        exec($command, $output, $exit);
+        $entries = is_file($dir . '/events.log') ? file($dir . '/events.log', FILE_IGNORE_NEW_LINES) : array();
+        foreach (glob($dir . '/*') as $file) {
+            unlink($file);
+        }
+        rmdir($dir);
+
+        $this->assertSame(0, $exit, implode("\n", $output));
+        $refused = (string) WebToPayException::E_DEPRECATED_USAGE;
+        $this->assertSame(array('1', $refused, $refused, $refused, 'sms-123'), array_slice($output, -5));
+        $this->assertCount(5, $entries);
+        foreach (array('OK', 'ERR', 'ERR', 'ERR', 'OK') as $index => $result) {
+            $this->assertSame(0, strpos($entries[$index], $result . ' '));
+            $prefix = 'v' . WebToPay::LIBRARY_VERSION . ' protocol=' . WebToPay::VERSION . ': CALLBACK';
+            $this->assertNotFalse(strpos($entries[$index], $prefix));
+            $this->assertFalse(strpos($entries[$index], 'private'));
+        }
+        $this->assertNotFalse(strpos($entries[0], 'orderid=7 requestid=8 status=1'));
+        $this->assertNotFalse(strpos($entries[1], 'orderid=7 requestid=8 status=5'));
+        $this->assertNotFalse(strpos($entries[2], 'orderid=7 requestid=8 status=0'));
+        $this->assertNotFalse(strpos($entries[3], 'orderid=7 requestid=8'));
+        $this->assertNotFalse(strpos($entries[4], 'id=sms-123'));
     }
 
     public function testCheckResponseLogsOnlyTheCallbackError() {

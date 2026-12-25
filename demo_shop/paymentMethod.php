@@ -5,8 +5,8 @@ require_once 'includes/config.php';
 require_once '../src/includes.php';
 
 $post = $_POST;
-$id = $post['id'];
-if (!isset($shopItems[$id])) {
+$id = isset($post['id']) ? $post['id'] : null;
+if (!is_scalar($id) || !isset($shopItems[$id])) {
     redirect_to(get_address());
 }
 $item = $shopItems[$id];
@@ -14,11 +14,15 @@ $item = $shopItems[$id];
 $amount = $item['price'];
 $currency = $item['currency'];
 
-                // get payment methods available for this project with min/max amounts in specified currency
-$methods = WebToPay::getPaymentMethodList($config['projectid'], $currency)
-    ->filterForAmount($amount, $currency)    // filter: leave only those, which are available for this sum
-    ->setDefaultLanguage('en');              // set default language for titles (default: lt)
-
+try {
+    $methods = WebToPay::getPaymentMethodList($config['projectid'], $currency)
+        ->filterForAmount($amount, $currency)
+        ->setDefaultLanguage('en');
+} catch (Exception $e) {
+    log_failure('Payment methods', $e);
+    http_response_code(503);
+    exit(template('Could not load payment methods. Please try again later.'));
+}
 
 echo template('paymentMethod.html', array(
     'methods' => $methods,

@@ -11,11 +11,13 @@
         <?php endforeach; ?>
         </ul>
     <?php endif; ?>
-    <strong>Additional parameters: </strong><ul>
-    <?php foreach($order['additionalData'] as $key => $value): ?>
-        <li><?php echo h($key), ': ', h($value); ?></li>
-    <?php endforeach; ?>
-    </ul>
+    <?php if (!empty($order['additionalData'])): ?>
+        <strong>Additional parameters: </strong><ul>
+        <?php foreach($order['additionalData'] as $key => $value): ?>
+            <li><?php echo h($key), ': ', h($value); ?></li>
+        <?php endforeach; ?>
+        </ul>
+    <?php endif; ?>
     <?php if (isset($order['response'])): ?>
         <strong>Server response: </strong><ul>
         <?php foreach($order['response'] as $key => $value): ?>

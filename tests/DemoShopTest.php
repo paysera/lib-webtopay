@@ -41,7 +41,7 @@ class DemoShopTest extends TestCase {
         rmdir($this->dir);
     }
 
-    private function start($page, $fields = array(), $answer = 'callback') {
+    private function start($page, $fields = array(), $answer = 'callback', $post = array()) {
         $query = array('answer' => $answer);
         if ($fields) {
             $util = new WebToPay_Util();
@@ -50,11 +50,12 @@ class DemoShopTest extends TestCase {
             $query['ss4'] = $util->encodeSafeUrlBase64($signature);
             $query['ss4_kid'] = 'demo';
         }
-        $script = '$_SERVER["HTTP_HOST"]="shop.example"; $_POST=array("id"=>0); '
+        $script = '$_SERVER["HTTP_HOST"]="shop.example"; parse_str($argv[3], $_POST); '
             . '$_GET=json_decode($argv[1],true); require $argv[2];';
         $command = escapeshellarg(PHP_BINARY) . ' -d log_errors=1 -d error_log=errors.log -r '
             . escapeshellarg($script) . ' ' . escapeshellarg(json_encode($query)) . ' '
-            . escapeshellarg(dirname(__DIR__) . '/demo_shop/' . $page . '.php');
+            . escapeshellarg(dirname(__DIR__) . '/demo_shop/' . $page . '.php') . ' '
+            . escapeshellarg(http_build_query($post + array('id' => 0)));
         $process = proc_open($command, array(1 => array('pipe', 'w')), $pipes, $this->shop);
         return array($process, $pipes[1]);
     }
@@ -85,6 +86,7 @@ class DemoShopTest extends TestCase {
 
     public function testConcurrentWritersAndRepeatedRefunds() {
         $this->finish($this->start('request'));
+        $this->assertSame('OK', $this->finish($this->start('response', $this->payment('1'))));
         $lock = fopen($this->shop . '/var/data.lock', 'c');
         flock($lock, LOCK_EX);
         $requests = array(
@@ -92,6 +94,7 @@ class DemoShopTest extends TestCase {
             $this->start('response', $this->refund('0.30')),
             $this->start('response', $this->payment('1')),
             $this->start('response', $this->payment('3')),
+            $this->start('sms', array('type' => 'micro', 'id' => '12345', 'sms' => 'private text')),
             $this->start('sms', array('type' => 'micro', 'id' => '12345', 'sms' => 'private text')),
         );
         $newOrder = $this->start('request');
@@ -117,9 +120,12 @@ class DemoShopTest extends TestCase {
         $this->finish($this->start('request'));
         $file = $this->shop . '/var/data.php';
         $before = file_get_contents($file);
-        foreach (array('0', '2', '4') as $status) {
+        foreach (array('0', '2') as $status) {
             $this->assertSame('OK', $this->finish($this->start('response', $this->payment($status))));
         }
+        $report = $this->payment('4') + array('requestid' => '98765');
+        $this->assertSame('OK', $this->finish($this->start('response', $report)));
+        $this->assertNotFalse(strpos($this->log(), 'requestid=98765'));
         foreach (array('1', '5') as $status) {
             $fields = $status === '1' ? $this->payment('1') : $this->refund('0.25');
             foreach (array('amount' => '25', 'currency' => 'USD', 'test' => '0', 'orderid' => '2') as $key => $value) {
@@ -130,7 +136,10 @@ class DemoShopTest extends TestCase {
             $return = $this->finish($this->start('response', $fields, 'accept'));
             $this->assertNotFalse(strpos($return, 'Check your payment status'));
         }
-        $this->assertNotFalse(strpos($this->log(), 'Payment return failed'));
+        $this->assertFalse(strpos($this->log(), 'Payment return failed'));
+        $this->assertNotFalse(strpos($this->log(), 'Unexpected test mode, order amount or currency'));
+        $this->assertNotFalse(strpos($this->log(), 'orderid=1'));
+        $this->assertNotFalse(strpos($this->log(), 'Payment report'));
         $this->assertSame('FAIL', $this->finish($this->start('sms')));
         $this->assertNotFalse(strpos($this->log(), 'SMS callback failed'));
         $this->assertSame($before, file_get_contents($file));
@@ -152,22 +161,75 @@ class DemoShopTest extends TestCase {
         $this->assertSame('FAIL', $this->finish($this->start('response', $this->payment('1'))));
         $this->assertSame('FAIL', $this->finish($this->start('response', $this->refund('0.50'))));
         $this->assertSame('FAIL', $this->finish($this->start('sms', array('type' => 'micro', 'id' => '123'))));
+        $this->assertNotFalse(strpos($this->finish($this->start('orders')), 'Could not load orders'));
+        $this->assertNotFalse(strpos($this->finish($this->start('request')), 'Could not create the order'));
         $this->assertSame($before, file_get_contents($file));
+    }
+
+    public function testInvalidOrderIsNeverSaved() {
+        $post = array('p_countrycode' => 'private value');
+        $page = $this->finish($this->start('request', array(), 'callback', $post));
+        $this->assertNotFalse(strpos($page, 'Check your order details'));
+        $this->assertFalse(strpos($this->log() . $page, 'private value'));
+        $this->assertFalse(is_file($this->shop . '/var/data.php'));
+    }
+
+    public function testPaymentMethodPageHandlesConfigurationFailure() {
+        file_put_contents($this->shop . '/includes/config.php', "\n\$config['projectid'] = null;\n", FILE_APPEND);
+        $page = $this->finish($this->start('paymentMethod'));
+        $this->assertNotFalse(strpos($page, 'Could not load payment methods'));
+        $this->assertFalse(strpos($page, 'project ID'));
+        $this->assertNotFalse(strpos($this->log(), 'You have to provide project ID'));
+    }
+
+    public function testInvalidBytesInUnneededFieldsDoNotBlockStorage() {
+        $post = array('p_firstname' => "private\xff", 'payment' => 'card');
+        $this->finish($this->start('request', array(), 'callback', $post));
+        foreach (array('3', '1') as $status) {
+            $fields = $this->payment($status) + array('p_email' => "private\xff");
+            $this->assertSame('OK', $this->finish($this->start('response', $fields)));
+        }
+        $stored = file_get_contents($this->shop . '/var/data.php');
+        $orders = $this->finish($this->start('orders'));
+        $this->assertNotFalse(strpos($orders, 'done'));
+        $this->assertNotFalse(strpos($orders, 'card'));
+        $this->assertFalse(strpos($stored . $orders . $this->log(), 'private'));
+    }
+
+    public function testRepeatedPaymentConfirmationAfterAFullRefundStaysUnderReview() {
+        $this->finish($this->start('request'));
+        $this->assertSame('OK', $this->finish($this->start('response', $this->refund('1.00'))));
+        $this->assertSame('OK', $this->finish($this->start('response', $this->payment('1'))));
+        $this->assertSame('OK', $this->finish($this->start('response', $this->payment('1'))));
+        $this->assertSame(1, substr_count($this->log(), 'Reconcile order 1'));
+        $orders = $this->finish($this->start('orders'));
+        $this->assertNotFalse(strpos($orders, 'Needs review'));
+        $this->assertFalse(strpos($orders, 'done'));
     }
 
     public function testLegacyOrderSurvivesARefundBeforeConfirmation() {
         $order = array(
-            'item' => array('price' => 100, 'currency' => 'EUR', 'title' => 'Legacy item'),
-            'additionalData' => array(), 'status' => 'new',
+            'item' => array('price' => 100, 'currency' => 'EUR', 'title' => "Legacy item\xff"),
+            'additionalData' => array('p_firstname' => "private\xff"), 'status' => 'new',
         );
-        $legacy = array('orderid' => 1, 'orders' => array(1 => $order));
+        $legacy = array(
+            'orderid' => 1, 'orders' => array(1 => $order),
+            'sms' => array(array('_GET' => array('data' => "private\xff"), 'parsedData' => array('id' => '321'))),
+        );
         $file = $this->shop . '/var/data.php';
         file_put_contents($file, '<?php return ' . var_export($legacy, true) . ';');
         $this->assertSame('OK', $this->finish($this->start('response', $this->refund('0.40'))));
         $this->assertFalse(strpos($this->finish($this->start('orders')), 'done'));
         $this->assertSame('OK', $this->finish($this->start('response', $this->payment('1'))));
+        $this->assertSame('OK', $this->finish($this->start('response', $this->payment('1'))));
+        $this->assertSame('OK', $this->finish($this->start('sms', array('type' => 'micro', 'id' => '321'))));
         $orders = $this->finish($this->start('orders'));
-        foreach (array('Legacy item', 'done', '0.40 EUR') as $value) {
+        $this->assertFalse(strpos($orders, 'done'));
+        $this->assertSame(1, substr_count($orders, 'id: 321'));
+        $this->assertNotFalse(strpos($this->log(), 'Reconcile order 1'));
+        $this->assertFalse(strpos(file_get_contents($file), '_GET'));
+        $this->assertFalse(strpos(file_get_contents($file), 'private'));
+        foreach (array('Legacy item', 'Needs review', '0.40 EUR', 'status: 1') as $value) {
             $this->assertNotFalse(strpos($orders, $value));
         }
     }

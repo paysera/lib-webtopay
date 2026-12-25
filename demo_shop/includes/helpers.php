@@ -4,8 +4,6 @@ ini_set('display_errors', '0');
 error_reporting(E_ALL);
 date_default_timezone_set('Europe/Vilnius');
 
-session_start();
-
 function template($filename, $vars = null) {
     if ($vars === null) {
         $content = $filename;
@@ -35,14 +33,33 @@ function redirect_to($url) {
     exit;
 }
 
-function log_failure($operation, Exception $error) {
+function log_failure($operation, Exception $error, $orderId = null) {
     $message = $operation . ' failed: ' . get_class($error) . ' (' . $error->getCode() . ')';
-    if ($error->getPrevious() !== null && ($error instanceof WebToPay_Exception_Configuration
-        || ($error instanceof WebToPayException && $error->getCode() === WebToPayException::E_SERVICE))
-    ) {
-        $message .= ' ' . str_replace(array("\r", "\n"), ' ', $error->getPrevious()->getMessage());
+    if (is_string($orderId)) {
+        $message .= ' orderid=' . rawurlencode($orderId);
     }
-    error_log($message);
+    if ($error instanceof WebToPay_Exception_Configuration
+        || ($error instanceof WebToPayException && $error->getCode() === WebToPayException::E_SERVICE)
+    ) {
+        $message .= ' ' . $error->getMessage();
+        if ($error->getPrevious() !== null) {
+            $message .= ' ' . $error->getPrevious()->getMessage();
+        }
+    } elseif (!($error instanceof WebToPayException)) {
+        $message .= ' ' . $error->getMessage();
+    } elseif ($error instanceof WebToPay_Exception_Validation) {
+        $message .= ' field=' . $error->getField();
+    }
+    error_log(str_replace(array("\r", "\n"), ' ', $message));
+}
+
+function payment_details(array $response) {
+    $fields = array('projectid', 'orderid', 'requestid', 'status', 'amount', 'currency', 'test', 'payment', 'type');
+    return array_filter(array_intersect_key($response, array_flip($fields)), 'is_scalar');
+}
+
+function order_parameters(array $post) {
+    return array_filter(array_intersect_key($post, array_flip(array('payment', 'country', 'lang'))), 'is_scalar');
 }
 
 function sms_details(array $message) {
@@ -78,6 +95,11 @@ function update_data(Closure $change) {
 }
 
 function save_data(array $data) {
+    array_walk_recursive($data, function (&$value) {
+        if (is_string($value) && !preg_match('//u', $value)) {
+            $value = htmlspecialchars_decode(htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), ENT_QUOTES);
+        }
+    });
     $json = json_encode($data);
     if ($json === false || json_last_error() !== JSON_ERROR_NONE) {
         throw new RuntimeException('Cannot encode the order data');
@@ -118,6 +140,24 @@ function read_order_file() {
     }
     if (!isset($data) || !is_array($data)) {
         throw new RuntimeException('Cannot read the order data');
+    }
+    if (isset($data['orders'])) {
+        foreach ($data['orders'] as &$order) {
+            $order['additionalData'] = order_parameters(isset($order['additionalData']) ? $order['additionalData'] : array());
+            foreach (array('response', 'additionalResponse') as $key) {
+                if (isset($order[$key])) {
+                    $order[$key] = payment_details($order[$key]);
+                }
+            }
+        }
+        unset($order);
+    }
+    if (isset($data['sms'])) {
+        foreach ($data['sms'] as &$entry) {
+            $parsed = isset($entry['parsedData']) && is_array($entry['parsedData']) ? $entry['parsedData'] : array();
+            $entry = array('parsedData' => sms_details($parsed));
+        }
+        unset($entry);
     }
     return $data;
 }

@@ -66,7 +66,7 @@ class WebToPay_FactoryTest extends TestCase {
         $this->assertInstanceOf('WebToPay_PaymentMethodListProvider', $provider);
     }
 
-    public function missingConfigurationCases() {
+    public static function missingConfigurationCases() {
         return array(
             array('getCallbackValidator', 'You have to provide project ID'),
             array('getRequestBuilder', 'You have to provide project password to sign request'),

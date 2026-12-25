@@ -45,6 +45,13 @@ class WebToPay_CallbackValidator {
         $this->password = $password;
     }
 
+    public static function preflight(array $query) {
+        self::validateRequestFields($query);
+        if (self::hasSignatureField($query) && WebToPay_Sign_SS4SignChecker::decodeSignature($query) === false) {
+            throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
+        }
+    }
+
     public static function validateRequestFields(array $requestData) {
         if (!isset($requestData['data'])) {
             throw new WebToPay_Exception_Callback('"data" parameter not found');

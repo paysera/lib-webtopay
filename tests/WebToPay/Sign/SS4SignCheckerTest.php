@@ -195,7 +195,7 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
      * @param array $removedFields
      * @param array $addedFields
      */
-    public function testRefusedCallbackThrows($expectedMessage, array $removedFields, array $addedFields) {
+    public function testRefusedCallbackThrows($expectedMessage, array $removedFields, array $addedFields, $expectedCode = 0) {
         list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
         $callback = array_merge(
             array_diff_key(self::createSignedCallback($privateKey, 'k1'), array_flip($removedFields)),
@@ -208,25 +208,30 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
             $this->fail('Expected a callback error');
         } catch (WebToPay_Exception_Callback $exception) {
             $this->assertSame($expectedMessage, $exception->getMessage());
+            $this->assertSame($expectedCode, $exception->getCode());
         }
     }
 
     /**
      * @return array
      */
-    public function refusedCallbackProvider() {
+    public static function refusedCallbackProvider() {
+        $missingSignature = 'Missing callback field: ss4. Read Callback signatures in the README '
+            . 'before changing Used documentation version to 4.0.';
+        $missing = WebToPayException::E_MISSING_SIGNATURE;
         return array(
             'only a legacy signature' => array(
-                'Missing callback field: ss4. Read Callback signatures in the README '
-                . 'before changing Used documentation version to 4.0.',
+                $missingSignature,
                 array('ss4'),
                 array('ss2' => 'legacy'),
+                $missing,
             ),
-            'no key id' => array('Missing callback field: ss4_kid', array('ss4_kid'), array()),
+            'no key id' => array('Missing callback field: ss4_kid', array('ss4_kid'), array(), $missing),
+            'empty key id' => array('Missing callback field: ss4_kid', array(), array('ss4_kid' => ''), $missing),
             'no data' => array('Missing callback field: data', array('data'), array()),
             'empty data' => array('Invalid callback field: data', array(), array('data' => '')),
             'array signature' => array('Invalid callback field: ss4', array(), array('ss4' => array())),
-            'empty signature' => array('Invalid callback field: ss4', array(), array('ss4' => '')),
+            'empty signature' => array($missingSignature, array(), array('ss4' => ''), $missing),
         );
     }
 

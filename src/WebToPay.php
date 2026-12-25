@@ -19,7 +19,6 @@
  * @package    WebToPay
  * @author     EVP International
  * @license    http://www.gnu.org/licenses/lgpl.html
- * @version    1.6
  * @link       http://www.webtopay.com/
  */
 
@@ -29,10 +28,9 @@
  */
 class WebToPay {
 
-    /**
-     * WebToPay Library version.
-     */
-    const VERSION = '4.0.0';
+    const LIBRARY_VERSION = '1.10.0';
+    const PROTOCOL_VERSION = '4.0.0';
+    const VERSION = self::PROTOCOL_VERSION;
 
     const STATUS_PAYMENT_CONFIRMED = '1';
     const STATUS_REFUND = '5';
@@ -221,16 +219,8 @@ class WebToPay {
      * @throws WebToPayException
      */
     public static function validateAndParseData(array $query, $projectId, $password) {
-        WebToPay_CallbackValidator::validateRequestFields($query);
-        if (WebToPay_CallbackValidator::hasSignatureField($query)
-            && WebToPay_Sign_SS4SignChecker::decodeSignature($query) === false
-        ) {
-            throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
-        }
         $factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
-        $validator = $factory->getCallbackValidator();
-        $data = $validator->validateAndParseData($query);
-        return $data;
+        return $factory->validateAndParseData($query);
     }
 
     /**
@@ -326,7 +316,7 @@ class WebToPay {
             $type,
             isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '-',
             date('[Y-m-d H:i:s O]'),
-            'v' . self::VERSION . ':',
+            'v' . self::LIBRARY_VERSION . ' protocol=' . self::PROTOCOL_VERSION . ':',
             $msg
         );
 

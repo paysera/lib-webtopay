@@ -13,6 +13,8 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      */
     protected $keysById = array();
 
+    private $savedListModifiedAt;
+
     /**
      * @var WebToPay_Util
      */
@@ -35,12 +37,13 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     /**
      * @param string $keyListJson
      * @param WebToPay_Util $util
+     * @param int|null $savedListModifiedAt
      *
      * @return WebToPay_Sign_SS4SignChecker
      *
      * @throws WebToPayException
      */
-    public static function createFromKeyList($keyListJson, WebToPay_Util $util) {
+    public static function createFromKeyList($keyListJson, WebToPay_Util $util, $savedListModifiedAt = null) {
         if (!function_exists('json_decode')) {
             throw new WebToPay_Exception_Configuration(
                 'The JSON extension is required to read the callback signing key list'
@@ -60,6 +63,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
         }
 
         $checker = new self($keysById, $util);
+        $checker->savedListModifiedAt = $savedListModifiedAt;
         if (!array_filter($checker->keysById)) {
             throw new WebToPayException('No usable key in the callback signing key list', WebToPayException::E_SERVICE);
         }
@@ -76,12 +80,15 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      */
     public static function decodeSignature(array $request) {
         foreach (array('data', 'ss4', 'ss4_kid') as $field) {
-            if (!isset($request[$field])) {
+            if (!isset($request[$field]) || ($field !== 'data' && $request[$field] === '')) {
                 $message = 'Missing callback field: ' . $field;
                 if ($field === 'ss4') {
                     $message .= '. Read Callback signatures in the README before changing Used documentation version to 4.0.';
                 }
-                throw new WebToPay_Exception_Callback($message);
+                throw new WebToPay_Exception_Callback(
+                    $message,
+                    $field === 'data' ? 0 : WebToPayException::E_MISSING_SIGNATURE
+                );
             }
             if (!is_string($request[$field]) || $request[$field] === '') {
                 throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
@@ -107,10 +114,12 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             if (array_key_exists($request['ss4_kid'], $this->keysById)) {
                 throw new WebToPayException('Unusable callback signing key', WebToPayException::E_SERVICE);
             }
-            throw new WebToPay_Exception_Callback(
-                'Unknown callback signing key id: ' . $request['ss4_kid'],
-                WebToPayException::E_UNKNOWN_KEY_ID
-            );
+            $message = 'Unknown callback signing key id: ' . $request['ss4_kid'];
+            if (is_int($this->savedListModifiedAt)) {
+                $message .= '. Saved list last modified ' . max(0, time() - $this->savedListModifiedAt)
+                    . ' seconds ago. Check the published list and replace the saved file if stale.';
+            }
+            throw new WebToPay_Exception_Callback($message, WebToPayException::E_UNKNOWN_KEY_ID);
         }
         $key = $this->keysById[$request['ss4_kid']];
 

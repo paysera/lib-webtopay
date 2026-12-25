@@ -64,6 +64,8 @@ class WebToPayException extends Exception {
 
     const E_DECRYPTION = 13;
 
+    const E_MISSING_SIGNATURE = 14;
+
     /**
      * @var string|boolean
      */

@@ -22,7 +22,6 @@
  * @package    WebToPay
  * @author     EVP International
  * @license    http://www.gnu.org/licenses/lgpl.html
- * @version    1.6
  * @link       http://www.webtopay.com/
  */
 
@@ -32,10 +31,9 @@
  */
 class WebToPay {
 
-    /**
-     * WebToPay Library version.
-     */
-    const VERSION = '4.0.0';
+    const LIBRARY_VERSION = '1.10.0';
+    const PROTOCOL_VERSION = '4.0.0';
+    const VERSION = self::PROTOCOL_VERSION;
 
     const STATUS_PAYMENT_CONFIRMED = '1';
     const STATUS_REFUND = '5';
@@ -224,16 +222,8 @@ class WebToPay {
      * @throws WebToPayException
      */
     public static function validateAndParseData(array $query, $projectId, $password) {
-        WebToPay_CallbackValidator::validateRequestFields($query);
-        if (WebToPay_CallbackValidator::hasSignatureField($query)
-            && WebToPay_Sign_SS4SignChecker::decodeSignature($query) === false
-        ) {
-            throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
-        }
         $factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
-        $validator = $factory->getCallbackValidator();
-        $data = $validator->validateAndParseData($query);
-        return $data;
+        return $factory->validateAndParseData($query);
     }
 
     /**
@@ -329,7 +319,7 @@ class WebToPay {
             $type,
             isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '-',
             date('[Y-m-d H:i:s O]'),
-            'v' . self::VERSION . ':',
+            'v' . self::LIBRARY_VERSION . ' protocol=' . self::PROTOCOL_VERSION . ':',
             $msg
         );
 
@@ -411,6 +401,8 @@ class WebToPayException extends Exception {
     const E_UNKNOWN_KEY_ID = 12;
 
     const E_DECRYPTION = 13;
+
+    const E_MISSING_SIGNATURE = 14;
 
     /**
      * @var string|boolean
@@ -738,6 +730,12 @@ class WebToPay_Factory {
         return $this;
     }
 
+    public function validateAndParseData(array $query) {
+        WebToPay_CallbackValidator::preflight($query);
+
+        return $this->getCallbackValidator()->validateAndParseData($query);
+    }
+
     /**
      * @return WebToPay_CallbackValidator
      *
@@ -860,6 +858,7 @@ class WebToPay_Factory {
      */
     protected function createSigner() {
         $savedKeyListFile = $this->getCallbackSigningKeysFile();
+        clearstatcache(true, $savedKeyListFile);
         if ($this->isCallbackSigningKeysFileConfigured() || is_file($savedKeyListFile)) {
             return $this->createSignerFromSavedKeyList($savedKeyListFile);
         }
@@ -878,8 +877,15 @@ class WebToPay_Factory {
      * @throws WebToPayException
      */
     protected function createSignerFromSavedKeyList($file) {
-        $keyList = @file_get_contents($file);
+        $stream = @fopen($file, 'rb');
+        $keyList = false;
+        if ($stream !== false) {
+            $metadata = fstat($stream);
+            $keyList = @stream_get_contents($stream);
+            fclose($stream);
+        }
         if ($keyList === false) {
+            clearstatcache(true, $file);
             $reason = is_file($file) ? 'File is unreadable' : 'File is missing or not a regular file';
             throw new WebToPay_Exception_Configuration(
                 'Cannot read the saved callback signing key list',
@@ -889,7 +895,11 @@ class WebToPay_Factory {
         }
 
         try {
-            return WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, $this->getUtil());
+            return WebToPay_Sign_SS4SignChecker::createFromKeyList(
+                $keyList,
+                $this->getUtil(),
+                isset($metadata['mtime']) ? $metadata['mtime'] : null
+            );
         } catch (WebToPayException $exception) {
             throw new WebToPay_Exception_Configuration('Invalid saved callback signing key list', 0, $exception);
         }
@@ -906,10 +916,13 @@ class WebToPay_Factory {
             if ($file === '') {
                 throw new WebToPay_Exception_Configuration('No saved key list configured for ' . $this->environment);
             }
-            if ($production !== '' && $sandbox !== '' && ($production === $sandbox
-                || (realpath($production) !== false && realpath($production) === realpath($sandbox)))
-            ) {
-                throw new WebToPay_Exception_Configuration('Use different key list files for production and sandbox');
+            if ($production !== '' && $sandbox !== '') {
+                clearstatcache(true, $production);
+                clearstatcache(true, $sandbox);
+                $productionPath = realpath($production);
+                if ($production === $sandbox || ($productionPath !== false && $productionPath === realpath($sandbox))) {
+                    throw new WebToPay_Exception_Configuration('Use different key list files for production and sandbox');
+                }
             }
 
             return $file;
@@ -1192,6 +1205,8 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      */
     protected $keysById = array();
 
+    private $savedListModifiedAt;
+
     /**
      * @var WebToPay_Util
      */
@@ -1214,12 +1229,13 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     /**
      * @param string $keyListJson
      * @param WebToPay_Util $util
+     * @param int|null $savedListModifiedAt
      *
      * @return WebToPay_Sign_SS4SignChecker
      *
      * @throws WebToPayException
      */
-    public static function createFromKeyList($keyListJson, WebToPay_Util $util) {
+    public static function createFromKeyList($keyListJson, WebToPay_Util $util, $savedListModifiedAt = null) {
         if (!function_exists('json_decode')) {
             throw new WebToPay_Exception_Configuration(
                 'The JSON extension is required to read the callback signing key list'
@@ -1239,6 +1255,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
         }
 
         $checker = new self($keysById, $util);
+        $checker->savedListModifiedAt = $savedListModifiedAt;
         if (!array_filter($checker->keysById)) {
             throw new WebToPayException('No usable key in the callback signing key list', WebToPayException::E_SERVICE);
         }
@@ -1255,12 +1272,15 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      */
     public static function decodeSignature(array $request) {
         foreach (array('data', 'ss4', 'ss4_kid') as $field) {
-            if (!isset($request[$field])) {
+            if (!isset($request[$field]) || ($field !== 'data' && $request[$field] === '')) {
                 $message = 'Missing callback field: ' . $field;
                 if ($field === 'ss4') {
                     $message .= '. Read Callback signatures in the README before changing Used documentation version to 4.0.';
                 }
-                throw new WebToPay_Exception_Callback($message);
+                throw new WebToPay_Exception_Callback(
+                    $message,
+                    $field === 'data' ? 0 : WebToPayException::E_MISSING_SIGNATURE
+                );
             }
             if (!is_string($request[$field]) || $request[$field] === '') {
                 throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
@@ -1286,10 +1306,12 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             if (array_key_exists($request['ss4_kid'], $this->keysById)) {
                 throw new WebToPayException('Unusable callback signing key', WebToPayException::E_SERVICE);
             }
-            throw new WebToPay_Exception_Callback(
-                'Unknown callback signing key id: ' . $request['ss4_kid'],
-                WebToPayException::E_UNKNOWN_KEY_ID
-            );
+            $message = 'Unknown callback signing key id: ' . $request['ss4_kid'];
+            if (is_int($this->savedListModifiedAt)) {
+                $message .= '. Saved list last modified ' . max(0, time() - $this->savedListModifiedAt)
+                    . ' seconds ago. Check the published list and replace the saved file if stale.';
+            }
+            throw new WebToPay_Exception_Callback($message, WebToPayException::E_UNKNOWN_KEY_ID);
         }
         $key = $this->keysById[$request['ss4_kid']];
 
@@ -1497,6 +1519,13 @@ class WebToPay_CallbackValidator {
         $this->util = $util;
         $this->projectId = $projectId;
         $this->password = $password;
+    }
+
+    public static function preflight(array $query) {
+        self::validateRequestFields($query);
+        if (self::hasSignatureField($query) && WebToPay_Sign_SS4SignChecker::decodeSignature($query) === false) {
+            throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
+        }
     }
 
     public static function validateRequestFields(array $requestData) {
@@ -2800,22 +2829,22 @@ class WebToPay_WebClient {
             $uri .= http_build_query($queryData, '', '&');
         }
         $url = parse_url($uri);
-        $https = $url['scheme'] === 'https';
+        $https = strtolower($url['scheme']) === 'https';
         $host = ($https ? 'ssl://' : '') . $url['host'];
         $port = isset($url['port']) ? $url['port'] : ($https ? 443 : 80);
         $deadline = microtime(true) + static::GET_TIMEOUT;
-        $fp = @fsockopen($host, $port, $errno, $errstr, self::GET_CONNECT_TIMEOUT);
+        $fp = $this->withWarnings(function () use ($host, $port, &$errno, &$errstr) {
+            return fsockopen($host, $port, $errno, $errstr, min(static::GET_CONNECT_TIMEOUT, static::GET_TIMEOUT));
+        }, $warnings);
         if (!$fp) {
-            $message = stripos($errstr, 'timed out') !== false ? 'HTTP request timed out' : 'Cannot connect to ' . $url['host'];
-            throw new WebToPayException($message, WebToPayException::E_SERVICE, new Exception($errno . ' ' . $errstr));
+            throw new WebToPayException(
+                'Cannot connect to ' . $url['host'],
+                WebToPayException::E_SERVICE,
+                $this->diagnostic(array_merge(array(trim($errno . ' ' . $errstr)), $warnings))
+            );
         }
 
-        $parts = explode("\r\n\r\n", $this->requestFromStream($fp, $url, $deadline), 2);
-        if (count($parts) !== 2) {
-            throw new WebToPayException('Invalid HTTP response', WebToPayException::E_SERVICE);
-        }
-
-        return trim($parts[1]);
+        return $this->parseResponse($this->requestFromStream($fp, $url, $deadline), false);
     }
 
     /**
@@ -2836,72 +2865,138 @@ class WebToPay_WebClient {
             return $this->getKeyMaterialWithCurl($uri);
         }
 
-        $port = isset($url['port']) ? $url['port'] : 443;
-        $deadline = microtime(true) + static::KEY_DOWNLOAD_TIMEOUT;
-        $fp = $this->connectVerified($url['host'], $port, $deadline);
-
-        return $this->parseKeyMaterialResponse($this->requestFromStream($fp, $url, $deadline), $uri);
+        return $this->downloadKey(function ($deadline) use ($url, $uri) {
+            $port = isset($url['port']) ? $url['port'] : 443;
+            $fp = $this->connectVerified($url['host'], $port, $deadline);
+            return $this->parseKeyMaterialResponse($this->requestFromStream($fp, $url, $deadline, true), $uri);
+        });
     }
 
-    private function requestFromStream($fp, array $url, $deadline) {
+    private function downloadKey(Closure $download) {
+        $deadline = microtime(true) + static::KEY_DOWNLOAD_TIMEOUT;
+        try {
+            return $download($deadline);
+        } catch (WebToPay_WebClient_TransientException $exception) {
+            $this->remainingTime($deadline, array($exception->getMessage()));
+            return $download($deadline);
+        }
+    }
+
+    private function withWarnings(Closure $operation, &$warnings) {
+        $warnings = array();
+        set_error_handler(function ($severity, $message) use (&$warnings) {
+            $warnings[] = $message;
+            return true;
+        }, E_WARNING);
+        try {
+            $result = $operation();
+        } catch (Exception $exception) {
+            restore_error_handler();
+            throw $exception;
+        } catch (Error $error) {
+            restore_error_handler();
+            throw $error;
+        }
+        restore_error_handler();
+        return $result;
+    }
+
+    private function requestFromStream($fp, array $url, $deadline, $keyDownload = false) {
         $path = (isset($url['path']) ? $url['path'] : '/') . (isset($url['query']) ? '?' . $url['query'] : '');
         $host = $url['host'] . (isset($url['port']) ? ':' . $url['port'] : '');
         $request = "GET " . $path . " HTTP/1.0\r\nHost: " . $host . "\r\nConnection: Close\r\n\r\n";
-        $response = '';
         try {
-            $this->setRemainingStreamTimeout($fp, $deadline);
-            if (@fwrite($fp, $request) !== strlen($request)) {
-                $this->checkStreamDeadline($fp, $deadline);
-                throw new WebToPayException('Cannot send HTTP request', WebToPayException::E_SERVICE);
+            $context = stream_context_get_options($fp);
+            $errors = isset($context['webtopay']['caErrors']) ? $context['webtopay']['caErrors'] : array();
+            $remaining = (int) ceil($this->remainingTime($deadline, $errors) * 1000000);
+            stream_set_timeout($fp, (int) ($remaining / 1000000), $remaining % 1000000);
+            $written = $this->withWarnings(function () use ($fp, $request) {
+                return fwrite($fp, $request);
+            }, $warnings);
+            if ($written !== strlen($request)) {
+                $errors = array_merge($errors, $warnings);
+                if (stream_get_meta_data($fp)['timed_out'] || microtime(true) >= $deadline) {
+                    throw $this->timeout($errors);
+                }
+                $exception = $keyDownload ? 'WebToPay_WebClient_TransientException' : 'WebToPayException';
+                throw new $exception('Cannot send HTTP request', WebToPayException::E_SERVICE, $this->diagnostic($errors));
             }
             if (!stream_set_blocking($fp, false)) {
                 throw new WebToPayException('Cannot configure HTTP response stream', WebToPayException::E_SERVICE);
             }
-            while (!feof($fp)) {
-                $chunk = @fread($fp, 8192);
-                $remaining = (int) ceil($this->remainingTime($deadline) * 1000000);
-                if ($chunk !== false && $chunk !== '') {
-                    $response .= $chunk;
-                    continue;
-                }
-                if (feof($fp)) {
-                    break;
-                }
-                $read = array($fp);
-                $write = $except = null;
-                $ready = @stream_select($read, $write, $except, (int) ($remaining / 1000000), $remaining % 1000000);
-                if ($ready === false) {
-                    throw new WebToPayException('Cannot read HTTP response', WebToPayException::E_SERVICE);
-                }
-                if ($ready === 0) {
-                    throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
-                }
-            }
+            $response = $this->readResponse($fp, $deadline, $errors);
         } catch (Exception $exception) {
             fclose($fp);
             throw $exception;
+        } catch (Error $error) {
+            fclose($fp);
+            throw $error;
         }
         fclose($fp);
 
         return $response;
     }
 
-    private function setRemainingStreamTimeout($fp, $deadline) {
-        $remaining = (int) ceil($this->remainingTime($deadline) * 1000000);
-        stream_set_timeout($fp, (int) ($remaining / 1000000), $remaining % 1000000);
-    }
-
-    private function checkStreamDeadline($fp, $deadline) {
-        $metadata = stream_get_meta_data($fp);
-        if ($metadata['timed_out'] || microtime(true) >= $deadline) {
-            throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
+    private function readResponse($fp, $deadline, array $errors) {
+        $response = '';
+        $interruptions = 0;
+        $headerEnd = false;
+        $length = null;
+        while (true) {
+            $chunk = @fread($fp, 8192);
+            $this->remainingTime($deadline, $errors);
+            if ($chunk !== false && $chunk !== '') {
+                $interruptions = 0;
+                $offset = max(0, strlen($response) - 3);
+                $response .= $chunk;
+                if ($headerEnd === false) {
+                    $headerEnd = strpos($response, "\r\n\r\n", $offset);
+                    if ($headerEnd !== false) {
+                        $length = $this->contentLength(substr($response, 0, $headerEnd));
+                    }
+                }
+                if ($length !== null && strlen($response) - $headerEnd - 4 >= $length) {
+                    return $response;
+                }
+                continue;
+            }
+            if (stream_get_meta_data($fp)['eof']) {
+                return $response;
+            }
+            $ready = $this->withWarnings(function () use ($fp, $deadline, $errors) {
+                $read = array($fp);
+                $write = $except = null;
+                $remaining = (int) ceil($this->remainingTime($deadline, $errors) * 1000000);
+                return stream_select($read, $write, $except, (int) ($remaining / 1000000), $remaining % 1000000);
+            }, $warnings);
+            if ($ready === false) {
+                if (++$interruptions <= 3 && preg_match('/interrupted system call|\[4\]/i', implode(' ', $warnings))) {
+                    continue;
+                }
+                throw new WebToPayException(
+                    'Cannot read HTTP response', WebToPayException::E_SERVICE, $this->diagnostic(array_merge($errors, $warnings))
+                );
+            }
+            if ($ready === 0) {
+                $errors[] = 'No HTTP response data before the deadline';
+                throw $this->timeout($errors);
+            }
         }
     }
 
-    private function remainingTime($deadline) {
+    private function diagnostic(array $errors) {
+        return new Exception(str_replace(array("\r", "\n"), ' ', implode('; ', array_unique($errors))));
+    }
+
+    private function timeout(array $errors) {
+        $errors[] = 'HTTP deadline exceeded';
+        return new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE, $this->diagnostic($errors));
+    }
+
+    private function remainingTime($deadline, array $errors = array()) {
         $remaining = $deadline - microtime(true);
         if ($remaining <= 0) {
-            throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
+            throw $this->timeout($errors);
         }
 
         return $remaining;
@@ -2916,21 +3011,42 @@ class WebToPay_WebClient {
      * @throws WebToPayException
      */
     public function parseKeyMaterialResponse($response, $uri) {
+        return $this->parseResponse($response, true);
+    }
+
+    private function contentLength($header) {
+        return preg_match('/^Content-Length:[ \t]*(\d+)[ \t]*\r?$/im', $header, $length) ? (int) $length[1] : null;
+    }
+
+    private function parseResponse($response, $keyDownload) {
+        $service = $keyDownload ? ' from the signing key service' : '';
         $parts = explode("\r\n\r\n", (string) $response, 2);
         if (count($parts) !== 2 || !preg_match('#^HTTP/1\.[01] (\d{3})(?:[ \r\n]|$)#', $parts[0], $matches)) {
-            throw new WebToPayException('Invalid HTTP response from the signing key service', WebToPayException::E_SERVICE);
+            if ($keyDownload && $response === '') {
+                throw new WebToPay_WebClient_TransientException('Empty HTTP response' . $service, WebToPayException::E_SERVICE);
+            }
+            throw new WebToPayException('Invalid HTTP response' . $service, WebToPayException::E_SERVICE);
         }
-        $this->checkKeyServiceStatus((int) $matches[1]);
-        if (preg_match('/^Content-Length:\s*(\d+)\s*$/im', $parts[0], $length)
-            && (int) $length[1] !== strlen($parts[1])
-        ) {
-            throw new WebToPayException('Incomplete response from the signing key service', WebToPayException::E_SERVICE);
+        if ($keyDownload) {
+            $this->checkKeyServiceStatus((int) $matches[1]);
+        } elseif ((int) $matches[1] !== 200) {
+            throw new WebToPayException('Server returned HTTP ' . $matches[1], WebToPayException::E_SERVICE);
+        }
+        $length = $this->contentLength($parts[0]);
+        if ($length !== null && $length !== strlen($parts[1])) {
+            if ($keyDownload && $length > strlen($parts[1])) {
+                throw new WebToPay_WebClient_TransientException('Incomplete response' . $service, WebToPayException::E_SERVICE);
+            }
+            throw new WebToPayException('Incomplete response' . $service, WebToPayException::E_SERVICE);
         }
 
         return trim($parts[1]);
     }
 
     private function checkKeyServiceStatus($status) {
+        if (in_array($status, array(502, 503, 504), true)) {
+            throw new WebToPay_WebClient_TransientException('Signing key service returned HTTP ' . $status, WebToPayException::E_SERVICE);
+        }
         if ($status !== 200) {
             throw new WebToPayException('Signing key service returned HTTP ' . $status, WebToPayException::E_SERVICE);
         }
@@ -2975,7 +3091,7 @@ class WebToPay_WebClient {
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_CONNECTTIMEOUT => self::CONNECT_TIMEOUT,
+            CURLOPT_CONNECTTIMEOUT => static::CONNECT_TIMEOUT,
             CURLOPT_TIMEOUT => static::KEY_DOWNLOAD_TIMEOUT,
         );
     }
@@ -2995,11 +3111,17 @@ class WebToPay_WebClient {
      * @throws WebToPayException
      */
     protected function getKeyMaterialWithCurl($uri) {
-        $deadline = microtime(true) + static::KEY_DOWNLOAD_TIMEOUT;
+        return $this->downloadKey(function ($deadline) use ($uri) {
+            return $this->requestKeyWithCurl($uri, $deadline);
+        });
+    }
+
+    private function requestKeyWithCurl($uri, $deadline) {
         $certificateErrors = array(self::CURL_PEER_VERIFICATION_FAILED, self::CURL_CA_VERIFICATION_FAILED, self::CURL_BAD_CA_FILE);
+        $transientErrors = array(CURLE_COULDNT_CONNECT, CURLE_PARTIAL_FILE, CURLE_GOT_NOTHING, CURLE_SEND_ERROR, CURLE_RECV_ERROR);
         $errors = array();
         foreach ($this->getCaFileCandidates(true) as $caFile) {
-            $remaining = $this->remainingTime($deadline);
+            $remaining = $this->remainingTime($deadline, $errors);
             $curl = curl_init();
             curl_setopt_array($curl, $this->getCurlOptions($uri));
             if (defined('CURLOPT_TIMEOUT_MS')) {
@@ -3007,19 +3129,29 @@ class WebToPay_WebClient {
             } else {
                 curl_setopt($curl, CURLOPT_TIMEOUT, (int) ceil($remaining));
             }
-            if ($caFile !== null) {
-                curl_setopt($curl, CURLOPT_CAINFO, $caFile);
+            if ($caFile !== null && !@curl_setopt($curl, CURLOPT_CAINFO, $caFile)) {
+                $errors[] = $this->describeCaFile($caFile) . ': cannot set CA file';
+                curl_close($curl);
+                continue;
             }
             $body = curl_exec($curl);
             $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
             $error = curl_error($curl);
             $errorNumber = curl_errno($curl);
             curl_close($curl);
-            if ($errorNumber === self::CURL_TIMEOUT || microtime(true) >= $deadline) {
-                throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
-            }
             if ($body === false) {
                 $errors[] = $this->describeCaFile($caFile) . ': ' . $error;
+            }
+            if ($errorNumber === self::CURL_TIMEOUT || microtime(true) >= $deadline) {
+                throw $this->timeout($errors);
+            }
+            if ($body === false) {
+                if ($status > 0) {
+                    $this->checkKeyServiceStatus((int) $status);
+                }
+                if (in_array($errorNumber, $transientErrors, true)) {
+                    throw $this->connectionFailure($errors, true);
+                }
                 if (!in_array($errorNumber, $certificateErrors, true)) {
                     break;
                 }
@@ -3045,58 +3177,48 @@ class WebToPay_WebClient {
     protected function connectVerified($host, $port, $deadline) {
         $errors = array();
         foreach ($this->getCaFileCandidates(PHP_VERSION_ID >= 50600) as $caFile) {
-            $remaining = $this->remainingTime($deadline);
-            $warning = '';
-            set_error_handler(function ($severity, $message) use (&$warning) {
-                if ($warning === '') {
-                    $warning = $message;
-                }
-
-                return true;
-            }, E_WARNING);
-            try {
-                $fp = stream_socket_client(
+            $timeout = min(static::CONNECT_TIMEOUT, $this->remainingTime($deadline, $errors));
+            $start = microtime(true);
+            $fp = $this->withWarnings(function () use ($host, $port, $timeout, $caFile, &$errno, &$errstr) {
+                return stream_socket_client(
                     'ssl://' . $host . ':' . $port,
                     $errno,
                     $errstr,
-                    min(self::CONNECT_TIMEOUT, $remaining),
+                    $timeout,
                     STREAM_CLIENT_CONNECT,
                     stream_context_create(array('ssl' => $this->getSslOptions($host, $caFile)))
                 );
-            } catch (Exception $exception) {
-                restore_error_handler();
-                throw $exception;
-            } catch (Error $error) {
-                restore_error_handler();
-                throw $error;
-            }
-            restore_error_handler();
+            }, $warnings);
             if ($fp) {
+                if ($errors) {
+                    stream_context_set_option($fp, 'webtopay', 'caErrors', $errors);
+                }
                 return $fp;
             }
-            $error = $warning !== '' ? $warning : ($errstr !== '' ? $errstr : 'connection failed');
+            $error = trim(implode(' ', $warnings) . ' ' . $errstr);
             $errors[] = $this->describeCaFile($caFile) . ': ' . $error;
-            if (stripos($error . ' ' . $errstr, 'timed out') !== false || microtime(true) >= $deadline) {
-                throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
+            if (stripos($error, 'timed out') !== false || microtime(true) - $start >= $timeout) {
+                throw $this->timeout($errors);
             }
-            if ($errno !== 0 || !preg_match('/certificate|cafile|CA file|verify locations|verify failed|peer CN/i', $error)) {
-                break;
+            if (!preg_match('/open_basedir|certificate|cafile|CA file|verify locations|verify failed|peer CN/i', $error)) {
+                $transient = $errno !== 0 || preg_match('/connection reset|broken pipe|unexpected eof/i', $error);
+                throw $this->connectionFailure($errors, $transient);
             }
         }
 
         throw $this->connectionFailure($errors);
     }
 
-    private function connectionFailure(array $errors) {
+    private function connectionFailure(array $errors, $transient = false) {
         if ($errors === array()) {
             $errors[] = 'no CA bundle is configured or readable; set the caFile option';
         }
 
-        return new WebToPayException(
-            'Cannot establish a verified connection to the signing key service',
-            WebToPayException::E_SERVICE,
-            new Exception(implode('; ', $errors))
-        );
+        $message = 'Cannot establish a verified connection to the signing key service';
+        if ($transient) {
+            return new WebToPay_WebClient_TransientException($message, WebToPayException::E_SERVICE, $this->diagnostic($errors));
+        }
+        return new WebToPayException($message, WebToPayException::E_SERVICE, $this->diagnostic($errors));
     }
 
     /**
@@ -3146,4 +3268,7 @@ class WebToPay_WebClient {
 
         return array_values($bundles);
     }
+}
+
+class WebToPay_WebClient_TransientException extends WebToPayException {
 }

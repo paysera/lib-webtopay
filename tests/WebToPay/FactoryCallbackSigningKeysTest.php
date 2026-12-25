@@ -45,6 +45,15 @@ class WebToPay_FactoryCallbackSigningKeysTest_Factory extends WebToPay_Factory {
     }
 }
 
+class WebToPay_FactoryCallbackSigningKeysTest_CustomSignerFactory extends WebToPay_FactoryCallbackSigningKeysTest_Factory {
+
+    public $customSigner;
+
+    protected function createSigner() {
+        return $this->customSigner;
+    }
+}
+
 class WebToPay_FactoryCallbackSigningKeysTest_CaFactory extends WebToPay_Factory {
 
     /**
@@ -177,6 +186,48 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);
     }
 
+    public function testMalformedCallbacksDoNotRequestKeys() {
+        $factory = $this->createFactory(array());
+        foreach (array(
+            array(),
+            array('data' => 'x', 'ss4' => 'bad!', 'ss4_kid' => 'live'),
+            array('data' => 'x', 'ss4' => '', 'ss4_kid' => 'live'),
+            array('data' => 'x', 'ss4' => 'YQ==', 'ss4_kid' => ''),
+        ) as $query) {
+            $this->assertThrows('WebToPay_Exception_Callback', function () use ($factory, $query) {
+                $factory->validateAndParseData($query);
+            });
+        }
+        $this->assertSame(array(), $factory->client->requestedUris);
+    }
+
+    public function testFactoryValidatesAnEncryptedCallback() {
+        if (PHP_VERSION_ID < 70100) {
+            $this->markTestSkipped('GCM requires PHP 7.1 or later');
+        }
+        list(, $publicKey) = $this->createRsaKeyPair(3072);
+        $factory = $this->createFactory(array(self::KEY_LIST_URL => $this->createKeyList('k1', $publicKey)));
+        $data = $factory->validateAndParseData(array('data' => $this->createEncryptedCallbackData('secret')));
+
+        $this->assertSame('123', $data['projectid']);
+        $this->assertSame('1', $data['status']);
+        $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);
+    }
+
+    public function testEncryptedCallbackWithWrongPasswordRaisesDecryptionError() {
+        if (PHP_VERSION_ID < 70100) {
+            $this->markTestSkipped('GCM requires PHP 7.1 or later');
+        }
+        list(, $publicKey) = $this->createRsaKeyPair(3072);
+        $factory = $this->createFactory(array(self::KEY_LIST_URL => $this->createKeyList('k1', $publicKey)));
+        try {
+            $factory->validateAndParseData(array('data' => $this->createEncryptedCallbackData('different')));
+            $this->fail('Accepted an encrypted callback with the wrong password');
+        } catch (WebToPay_Exception_Callback $exception) {
+            $this->assertSame(WebToPayException::E_DECRYPTION, $exception->getCode());
+        }
+    }
+
     public function testEncryptedCallbackIsRefusedWithAnEmptyPasswordWhileAKeyIsPublished() {
         list(, $publicKey) = $this->createRsaKeyPair(3072);
         $factory = $this->createFactory(
@@ -188,7 +239,7 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
 
         $this->assertThrows('WebToPay_Exception_Configuration', function () use ($validator, $callback) {
             $validator->validateAndParseData($callback);
-        });
+        }, 'No signature fields received. Encrypted callbacks require a project password.');
     }
 
     public function testPartialSandboxRoutesKeepTheOtherDefaults() {
@@ -218,24 +269,41 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
     public function testSandboxCannotReuseTheProductionFile() {
         list(, $publicKey) = $this->createRsaKeyPair(3072);
         $file = $this->createTemporaryFile($this->createKeyList('live', $publicKey));
-        foreach (array('', $file) as $sandboxFile) {
+        $alias = dirname($file) . '/./' . basename($file);
+        foreach (array('', $file, $alias) as $sandboxFile) {
             $factory = $this->createFactory(array(), array(
                 'callbackSigningKeysFile' => $file,
                 'sandboxCallbackSigningKeysFile' => $sandboxFile,
             ));
             $this->assertThrows('WebToPay_Exception_Configuration', function () use ($factory) {
                 $factory->useSandbox(true)->getCallbackValidator();
-            });
+            }, $sandboxFile === ''
+                ? 'No saved key list configured for sandbox'
+                : 'Use different key list files for production and sandbox'
+            );
             $this->assertSame(array(), $factory->client->requestedUris);
         }
     }
 
+    public function testProductionCannotReuseTheSandboxFile() {
+        list(, $publicKey) = $this->createRsaKeyPair(3072);
+        $factory = $this->createFactory(array(), array(
+            'sandboxCallbackSigningKeysFile' => $this->createTemporaryFile($this->createKeyList('sandbox', $publicKey)),
+        ));
+        $this->assertThrows('WebToPay_Exception_Configuration', function () use ($factory) {
+            $factory->getCallbackValidator();
+        }, 'No saved key list configured for production');
+        $this->assertSame(array(), $factory->client->requestedUris);
+    }
+
     public function testSavedKeyListMustBeALocalPath() {
+        list(, $publicKey) = $this->createRsaKeyPair(3072);
         $files = array(
             'https://example.com/keys.json',
             'php://filter/resource=/etc/passwd',
             'phar://x.phar/keys.json',
             'data:application/json,{"keys":[]}',
+            'data:application/json;base64,' . base64_encode($this->createKeyList('k1', $publicKey)),
             'DATA:text/plain;base64,e30=',
         );
         foreach ($files as $file) {
@@ -243,7 +311,7 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
 
             $this->assertThrows('WebToPay_Exception_Configuration', function () use ($factory) {
                 $factory->getCallbackValidator();
-            });
+            }, 'The saved callback signing key list must be a local file path');
             $this->assertSame(array(), $factory->client->requestedUris);
         }
     }
@@ -310,6 +378,33 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);
     }
 
+    public function testCustomSigningKeyListRouteIsUsed() {
+        list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
+        $url = 'https://example.com/keys.json';
+        $factory = $this->createFactory(
+            array($url => $this->createKeyList('custom', $publicKey)),
+            array('routes' => array('production' => array('callbackSigningKeys' => $url)))
+        );
+
+        $data = $factory->validateAndParseData($this->createSs4Callback($privateKey, 'custom'));
+        $this->assertSame('123', $data['projectid']);
+        $this->assertSame(array($url), $factory->client->requestedUris);
+    }
+
+    public function testCustomSignerIsUsedWithoutFetchingKeys() {
+        list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
+        $factory = new WebToPay_FactoryCallbackSigningKeysTest_CustomSignerFactory(array('projectId' => 123));
+        $factory->client = new WebToPay_FactoryCallbackSigningKeysTest_WebClient();
+        $factory->customSigner = WebToPay_Sign_SS4SignChecker::createFromKeyList(
+            $this->createKeyList('custom', $publicKey),
+            new WebToPay_Util()
+        );
+
+        $data = $factory->validateAndParseData($this->createSs4Callback($privateKey, 'custom'));
+        $this->assertSame('123', $data['projectid']);
+        $this->assertSame(array(), $factory->client->requestedUris);
+    }
+
     public function testCustomRoutesWithoutTheKeyListRouteUseTheDefaultKeyList() {
         list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
         $factory = $this->createFactory(
@@ -345,6 +440,41 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
 
         $factory->getCallbackValidator()->validateAndParseData($this->createSs4Callback($privateKey, 'k1'));
 
+        $this->assertSame(array(), $factory->client->requestedUris);
+    }
+
+    public function testRemovedDefaultListResumesDownloadsInTheSameWorker() {
+        list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
+        $factory = $this->createFactory(array(self::KEY_LIST_URL => $this->createKeyList('new', $publicKey)));
+        $file = $this->createTemporaryFile($this->createKeyList('old', $publicKey));
+        $factory->missingKeyListFile = $file;
+        $factory->validateAndParseData($this->createSs4Callback($privateKey, 'old'));
+        $this->assertSame(array(), $factory->client->requestedUris);
+
+        $command = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg('unlink($argv[1]);') . ' ' . escapeshellarg($file);
+        $this->assertTrue(is_file($file));
+        exec($command, $output, $status);
+        $this->assertSame(0, $status);
+        $factory->validateAndParseData($this->createSs4Callback($privateKey, 'new'));
+        $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);
+    }
+
+    public function testUnknownIdReportsAgeOfSavedListWithoutDownloading() {
+        list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
+        $file = $this->createTemporaryFile($this->createKeyList('old', $publicKey));
+        $modifiedAt = time() - 3600;
+        $this->assertTrue(touch($file, $modifiedAt));
+        $factory = $this->createFactory(array(), array('callbackSigningKeysFile' => $file));
+        try {
+            $factory->validateAndParseData($this->createSs4Callback($privateKey, 'new'));
+            $this->fail('Accepted an unknown key');
+        } catch (WebToPay_Exception_Callback $exception) {
+            $this->assertSame(WebToPayException::E_UNKNOWN_KEY_ID, $exception->getCode());
+            $this->assertSame(1, preg_match('/last modified (\d+) seconds ago/', $exception->getMessage(), $matches));
+            $this->assertGreaterThanOrEqual(3600, (int) $matches[1]);
+            $this->assertLessThanOrEqual(time() - $modifiedAt, (int) $matches[1]);
+            $this->assertFalse(strpos($exception->getMessage(), $file));
+        }
         $this->assertSame(array(), $factory->client->requestedUris);
     }
 
@@ -478,11 +608,14 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
      * @param string $exceptionClass
      * @param Closure $action
      */
-    private function assertThrows($exceptionClass, Closure $action) {
+    private function assertThrows($exceptionClass, Closure $action, $expectedMessage = null) {
         try {
             $action();
         } catch (Exception $exception) {
             $this->assertInstanceOf($exceptionClass, $exception);
+            if ($expectedMessage !== null) {
+                $this->assertSame($expectedMessage, $exception->getMessage());
+            }
             return;
         }
         $this->fail('Expected ' . $exceptionClass);

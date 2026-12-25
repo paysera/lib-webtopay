@@ -34,11 +34,23 @@ class WebToPay_WebClientTlsTest_ClientWithShortTimeout extends WebToPay_WebClien
     const KEY_DOWNLOAD_TIMEOUT = 1;
 }
 
+class WebToPay_WebClientTlsTest_ClientWithShortGet extends WebToPay_WebClientTlsTest_Client {
+    const GET_TIMEOUT = 1;
+    const CONNECT_TIMEOUT = 1;
+    const KEY_DOWNLOAD_TIMEOUT = 2;
+}
+
 class WebToPay_WebClientTlsTest_ClientWithTwoBundles extends WebToPay_WebClientTlsTest_Client {
 
+    public $firstBundle = '/first-bundle.pem';
+
     public function getCaFileCandidates($withDefaultStore) {
-        return array('/first-bundle.pem', $this->caFile === null ? '/second-bundle.pem' : $this->caFile);
+        return array($this->firstBundle, $this->caFile === null ? '/second-bundle.pem' : $this->caFile);
     }
+}
+
+class WebToPay_WebClientTlsTest_ShortFallbackClient extends WebToPay_WebClientTlsTest_ClientWithTwoBundles {
+    const KEY_DOWNLOAD_TIMEOUT = 1;
 }
 
 class WebToPay_WebClientTlsTest_ClientThatThrows extends WebToPay_WebClientTlsTest_Client {
@@ -58,7 +70,11 @@ class WebToPay_WebClientTlsTest extends TestCase {
     private static $servers = array();
 
     public function testStreamRefusesACertificateItDoesNotTrust() {
-        $message = $this->assertRefused(new WebToPay_WebClientTlsTest_Client(null, false), $this->getUri('127.0.0.1'));
+        $other = $this->getServer('example.test');
+        $message = $this->assertRefused(
+            new WebToPay_WebClientTlsTest_Client($other['certificate'], false),
+            $this->getUri('127.0.0.1')
+        );
 
         $this->assertSame(1, preg_match('#verify failed#i', $message), $message);
     }
@@ -134,8 +150,12 @@ class WebToPay_WebClientTlsTest extends TestCase {
 
     public function testCurlRefusesACertificateItDoesNotTrust() {
         $this->requireCurl();
-
-        $this->assertRefused(new WebToPay_WebClientTlsTest_Client(null, true), $this->getUri('127.0.0.1'));
+        $other = $this->getServer('example.test');
+        $message = $this->assertRefused(
+            new WebToPay_WebClientTlsTest_Client($other['certificate'], true),
+            $this->getUri('127.0.0.1')
+        );
+        $this->assertSame(1, preg_match('/certificate|self.signed|issuer/i', $message), $message);
     }
 
     public function testCurlAcceptsACertificateFromTheConfiguredCaFile() {
@@ -180,12 +200,38 @@ class WebToPay_WebClientTlsTest extends TestCase {
     }
 
     public function testStreamTriesTheNextBundleAfterACertificateError() {
-        $message = $this->assertRefused(
-            new WebToPay_WebClientTlsTest_ClientWithTwoBundles(null, false),
-            $this->getUri('127.0.0.1')
-        );
+        $this->assertFallbackFromUntrustedBundle(false);
+    }
 
-        $this->assertSame(1, preg_match('#/second-bundle\.pem: #', $message), $message);
+    public function testCurlTriesTheNextBundleAfterACertificateError() {
+        $this->requireCurl();
+        $this->assertFallbackFromUntrustedBundle(true);
+    }
+
+    private function assertFallbackFromUntrustedBundle($curl) {
+        $server = $this->getServer();
+        $other = $this->getServer('example.test');
+        $client = new WebToPay_WebClientTlsTest_ClientWithTwoBundles($server['certificate'], $curl);
+        $client->firstBundle = $other['certificate'];
+
+        $this->assertSame(self::KEY_LIST, $client->getKeyMaterial($this->getUri('127.0.0.1')));
+    }
+
+    public function testStreamTriesTheNextBundleAfterAnOpenBasedirWarning() {
+        $server = $this->getServer();
+        $script = 'error_reporting(E_ALL & ~E_DEPRECATED); require ' . var_export(dirname(dirname(__DIR__)) . '/src/includes.php', true) . ';
+            class RestrictedClient extends WebToPay_WebClient {
+                protected function usesCurl() { return false; }
+                public function getCaFileCandidates($default) { return array("/restricted/bundle.pem", $this->caFile); }
+            }
+            if (!ini_set("open_basedir", dirname($argv[1])) && ini_get("open_basedir") !== dirname($argv[1])) exit(2);
+            $client = new RestrictedClient($argv[1]);
+            echo $client->getKeyMaterial($argv[2]);';
+        $command = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($script) . ' '
+            . escapeshellarg($server['certificate']) . ' ' . escapeshellarg($this->getUri('127.0.0.1'));
+        exec($command . ' 2>&1', $lines, $exit);
+        $this->assertSame(0, $exit, implode("\n", $lines));
+        $this->assertSame(self::KEY_LIST, implode("\n", $lines));
     }
 
     public function testStreamCanUseASecondBundleAfterAnUnreadableFirstBundle() {
@@ -236,6 +282,89 @@ class WebToPay_WebClientTlsTest extends TestCase {
         $this->assertSame('..........', $client->get('http://127.0.0.1:' . $server['port'] . '/slow'));
     }
 
+    public function testGetRefusesHttpErrorsAndShortBodiesWithoutRepeatingTheRequest() {
+        $server = self::startServer('127.0.0.1', false);
+        $client = new WebToPay_WebClient();
+        foreach (array('/temporary', '/short') as $path) {
+            try {
+                $client->get('http://127.0.0.1:' . $server['port'] . $path);
+                $this->fail('Expected an HTTP error');
+            } catch (WebToPayException $exception) {
+                $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            }
+        }
+    }
+
+    public function testGetRetainsTlsWarningsWithoutTheQuery() {
+        if (PHP_VERSION_ID < 50600) {
+            $this->markTestSkipped('PHP streams do not verify ordinary GET certificates by default before PHP 5.6');
+        }
+        $client = new WebToPay_WebClient();
+        try {
+            $client->get($this->getUri('127.0.0.1'), array('msg' => 'private'));
+            $this->fail('Expected a certificate failure');
+        } catch (WebToPayException $exception) {
+            $message = $exception->getPrevious()->getMessage();
+            $this->assertNotFalse(strpos($exception->getMessage(), 'Cannot connect'));
+            $this->assertNotFalse(stripos($message, 'verify failed'), $message);
+            $this->assertFalse(strpos($message, 'private'));
+        }
+    }
+
+    public function testStreamRetriesOnlyTransientKeyFailuresOnce() {
+        $this->assertKeyRetryPolicy(false);
+    }
+
+    public function testCurlRetriesOnlyTransientKeyFailuresOnce() {
+        $this->requireCurl();
+        $this->assertKeyRetryPolicy(true);
+    }
+
+    private function assertKeyRetryPolicy($curl) {
+        $server = self::startServer('127.0.0.1');
+        $client = new WebToPay_WebClientTlsTest_Client($server['certificate'], $curl);
+        $base = 'https://127.0.0.1:' . $server['port'];
+        $this->assertSame(self::KEY_LIST, $client->getKeyMaterial($base . '/temporary'));
+        $this->assertSame(self::KEY_LIST, $client->getKeyMaterial($base . '/reset'));
+        foreach (array('/missing' => 404, '/twice' => 503) as $path => $status) {
+            try {
+                $client->getKeyMaterial($base . $path);
+                $this->fail('Unexpected extra request');
+            } catch (WebToPayException $exception) {
+                $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+                $this->assertNotFalse(strpos($exception->getMessage(), 'HTTP ' . $status));
+            }
+        }
+    }
+
+    public function testGetStopsAtItsOwnDeadline() {
+        $server = self::startServer('127.0.0.1', false);
+        $client = new WebToPay_WebClientTlsTest_ClientWithShortGet(null, false);
+        $start = microtime(true);
+        try {
+            $client->get('http://127.0.0.1:' . $server['port'] . '/silent');
+            $this->fail('Expected a GET timeout');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            $this->assertNotFalse(strpos($exception->getMessage(), 'timed out'));
+            $this->assertLessThan(2.5, microtime(true) - $start);
+        }
+    }
+
+    public function testStreamStopsOnASilentTlsHandshake() {
+        $server = self::startServer('127.0.0.1', false);
+        $client = new WebToPay_WebClientTlsTest_ClientWithShortTimeout($server['certificate'], false);
+        $start = microtime(true);
+        try {
+            $client->getKeyMaterial('https://127.0.0.1:' . $server['port'] . '/keys');
+            $this->fail('Expected a handshake timeout');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            $this->assertNotNull($exception->getPrevious());
+            $this->assertLessThan(2.5, microtime(true) - $start);
+        }
+    }
+
     public function testStreamStopsASlowResponseAtTheDownloadDeadline() {
         $this->assertSlowResponseTimesOut(false);
     }
@@ -249,9 +378,50 @@ class WebToPay_WebClientTlsTest extends TestCase {
         $this->assertSlowResponseTimesOut(false, '/silent');
     }
 
-    private function assertSlowResponseTimesOut($curl, $path = '/slow') {
+    public function testStreamReadTimeoutCanExceedTheConnectTimeout() {
+        $this->assertSlowResponseTimesOut(false, '/silent', true);
+    }
+
+    public function testRetriesShareTheStreamDeadline() {
+        $this->assertSlowResponseTimesOut(false, '/slow-retry');
+    }
+
+    public function testRetriesShareTheCurlDeadline() {
+        $this->requireCurl();
+        $this->assertSlowResponseTimesOut(true, '/slow-retry');
+    }
+
+    public function testStreamTimeoutRetainsThePreviousCertificateFailure() {
+        $this->assertTimeoutIncludesCaError(false);
+    }
+
+    public function testCurlTimeoutRetainsThePreviousCertificateFailure() {
+        $this->requireCurl();
+        $this->assertTimeoutIncludesCaError(true);
+    }
+
+    private function assertTimeoutIncludesCaError($curl) {
         $server = self::startServer('127.0.0.1');
-        $client = new WebToPay_WebClientTlsTest_ClientWithShortTimeout($server['certificate'], $curl);
+        $other = $this->getServer('example.test');
+        $client = new WebToPay_WebClientTlsTest_ShortFallbackClient($server['certificate'], $curl);
+        $client->firstBundle = $other['certificate'];
+        try {
+            $client->getKeyMaterial('https://127.0.0.1:' . $server['port'] . '/silent');
+            $this->fail('Expected timeout after CA fallback');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            $this->assertNotFalse(strpos($exception->getMessage(), 'timed out'), $exception->getMessage());
+            $message = $exception->getPrevious()->getMessage();
+            $this->assertNotFalse(strpos($message, $other['certificate']), $message);
+            $this->assertNotFalse(strpos($message, 'deadline'), $message);
+        }
+    }
+
+    private function assertSlowResponseTimesOut($curl, $path = '/slow', $longer = false) {
+        $server = self::startServer('127.0.0.1');
+        $client = $longer
+            ? new WebToPay_WebClientTlsTest_ClientWithShortGet($server['certificate'], $curl)
+            : new WebToPay_WebClientTlsTest_ClientWithShortTimeout($server['certificate'], $curl);
         $start = microtime(true);
         try {
             $client->getKeyMaterial('https://127.0.0.1:' . $server['port'] . $path);
@@ -259,7 +429,9 @@ class WebToPay_WebClientTlsTest extends TestCase {
         } catch (WebToPayException $exception) {
             $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
             $this->assertNotFalse(strpos($exception->getMessage(), 'timed out'), $exception->getMessage());
-            $this->assertLessThan(2.5, microtime(true) - $start);
+            $this->assertNotNull($exception->getPrevious());
+            $this->assertGreaterThan($longer ? 1.5 : 0.7, microtime(true) - $start);
+            $this->assertLessThan($longer ? 2.8 : 2.5, microtime(true) - $start);
         }
     }
 
@@ -365,7 +537,10 @@ class WebToPay_WebClientTlsTest extends TestCase {
             ),
             $pipes
         );
-        $port = (int) trim(fgets($pipes[1]));
+        if (!is_resource($process)) {
+            throw new RuntimeException('Cannot start the local HTTP server');
+        }
+        $port = (int) trim((string) fgets($pipes[1]));
         register_shutdown_function(function () use ($process, $pipes, $directory) {
             proc_terminate($process);
             foreach ($pipes as $pipe) {
@@ -376,6 +551,9 @@ class WebToPay_WebClientTlsTest extends TestCase {
             rmdir($directory);
         });
 
+        if ($port <= 0) {
+            throw new RuntimeException('Cannot start the local HTTP server: ' . file_get_contents($directory . '/server.log'));
+        }
         return array('port' => $port, 'certificate' => $directory . '/certificate.pem');
     }
 
@@ -394,13 +572,32 @@ $server = stream_socket_server(
 $name = stream_socket_get_name($server, false);
 echo substr($name, strrpos($name, ":") + 1), "\n";
 fflush(STDOUT);
-while (true) {
-    $client = @stream_socket_accept($server, 120);
+$counts = array();
+$stop = time() + 180;
+while (time() < $stop) {
+    $client = @stream_socket_accept($server, 30);
     if ($client === false) {
         continue;
     }
+    stream_set_timeout($client, 5);
     $request = fread($client, 8192);
-    if (strpos($request, "?unavailable") !== false) {
+    $path = strtok(substr($request, 4), " ");
+    $count = $counts[$path] = isset($counts[$path]) ? $counts[$path] + 1 : 1;
+    if (strpos($request, "GET ") !== 0) {
+        sleep(3);
+    } elseif ($path === "/temporary" && $count === 1) {
+        fwrite($client, "HTTP/1.0 502 Bad Gateway\r\n\r\n");
+    } elseif ($path === "/missing" && $count === 1) {
+        fwrite($client, "HTTP/1.0 404 Not Found\r\n\r\n");
+    } elseif ($path === "/reset" && $count === 1) {
+        fclose($client);
+        continue;
+    } elseif ($path === "/short") {
+        fwrite($client, "HTTP/1.0 200 OK\r\nContent-Length: 10\r\n\r\nOK");
+    } elseif ($path === "/slow-retry") {
+        usleep(650000);
+        @fwrite($client, $count === 1 ? "HTTP/1.0 502 Bad Gateway\r\n\r\n" : "HTTP/1.0 200 OK\r\n\r\nOK");
+    } elseif (($path === "/twice" && $count <= 2) || strpos($request, "?unavailable") !== false) {
         fwrite($client, "HTTP/1.0 503 Service Unavailable\r\n\r\n");
     } elseif (strpos($request, "GET /silent ") === 0) {
         fwrite($client, "HTTP/1.0 200 OK\r\n\r\n");

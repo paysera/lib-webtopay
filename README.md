@@ -11,6 +11,7 @@ Installation
 
 > **Breaking changes – read before you update.** A Composer update with `^1.6` or `^1.8` can install 1.10.0. Handle status 5 refunds separately from payments.
 > Prepare every handler on the project before the first live 4.0 request. Save *Used documentation version* as 4.0 before activating the upgrade.
+> If you still need 1.8.x, use `composer require webtopay/libwebtopay:"~1.8.1"` before your next update. Keep this constraint until every handler is ready. This version cannot verify ss4.
 > Follow [Callback signatures](#callback-signatures) first.
 
 Easiest way to use library is to include merged all-in-one file.
@@ -45,7 +46,7 @@ Version 1.10.0 keeps the 1.6 API and requires PHP 5.4.8 or later with OpenSSL an
 Testing
 =======
 
-    $ phpunit
+Run `phpunit` from the repository root. The tests use PHPUnit annotations. The compatibility checks use PHPUnit `4.8.36` on PHP 5.4 and PHPUnit `9.6.22` on PHP 7.4 and 8.4.
 
 Demo
 ===============
@@ -67,7 +68,9 @@ For encrypted callbacks, omit the signature fields. The library treats `null` an
 
 ### Payment and refund status
 
-`WebToPay::VERSION` is the protocol version, now 4.0.0. Like other requests from 1.9, new orders include `request_amount`, `request_currency`, `pay_amount`, and `pay_currency` in callbacks. Refunds generate status 5 with `refund_*` fields. Both `WebToPay::validateAndParseData()` and `WebToPay_CallbackValidator::validateAndParseData()` can return refunds. Check `status` before fulfilling an order. Only status 1 confirms payment. Replace the status-1-only `checkResponse()` with `validateAndParseData()` to process refunds. Record refunds separately, including partial refunds. The demo logs and groups identical refund notifications in the same second. Reconcile ambiguous cases against Paysera's records.
+`WebToPay::LIBRARY_VERSION` is 1.10.0. `WebToPay::VERSION` and `WebToPay::PROTOCOL_VERSION` identify the request protocol, now 4.0.0. Like other requests from 1.9, new orders include `request_amount`, `request_currency`, `pay_amount`, and `pay_currency` in callbacks.
+
+Refunds generate status 5 with `refund_*` fields. `refund_amount` is a decimal amount in `refund_currency`. For a refund of 25 cents, `refund_amount` is `0.25` EUR and can include trailing zeros. The payment field `amount` uses cents. Both `WebToPay::validateAndParseData()` and `WebToPay_CallbackValidator::validateAndParseData()` can return refunds. Check `status` before fulfilling an order. Only status 1 confirms payment. Replace the status-1-only `checkResponse()` with `validateAndParseData()` to process refunds. Record refunds separately, including partial refunds. If the first payment confirmation arrives after a refund, the demo keeps the order for manual review. It logs and groups identical refund notifications in the same second. Reconcile ambiguous cases against Paysera's records.
 
 A 4.0.0 repeat request can restore an order created with 1.6. The callback keeps the original request version. The project setting ensures ss4 for these orders.
 
@@ -85,7 +88,8 @@ A 4.0.0 repeat request can restore an order created with 1.6. The callback keeps
 
 ### Recover missed notifications
 
-- **Checkout payment confirmation (status 1).** Check Paysera records for full or partial refunds before requesting a repeat in *Received payments*. A repeat can still report status 1 after a refund. Never fulfil an order on a late status 1 alone. Reconcile all refunds first and process each payment only once. A payment report with status 4 does not confirm payment.
+- **Checkout payment confirmation (status 1).** Check Paysera records for full or partial refunds before requesting a repeat in *Received payments*. A repeat can still report status 1 after a refund. Never fulfil an order on a late status 1 alone. Reconcile all refunds first and process each payment only once.
+- **Payment report (status 4).** Reconcile the report against the recipient account using the order and request IDs. The report does not confirm receipt. A status 1 callback may never follow.
 - **Refund (status 5).** Verify the signature or decrypt the callback as for a payment. Record each refund separately using the `refund_*` fields. If a refund notification is missing, reconcile the refund against Paysera's records. Repeating a payment cannot recover a refund notification.
 - **SMS.** Validate the SMS callback and match its `id` against your records. SMS callbacks have no payment `status`. Reconcile missed messages against Paysera records separately from *Received payments*.
 
@@ -103,14 +107,15 @@ While Paysera still sends legacy signatures, signed callbacks for requests from 
 
 Use the [production key list](https://www.paysera.com/download/callback-signing-keys.json) for both test and live Checkout Classic payments. Paysera rebuilds and signs each signed callback on retry with the sender's current key. During rotation, the next public key is listed before use and the previous one stays listed during the transition.
 
-Call `getCallbackValidator()` for each callback. Each call reads the list again. A validator you keep between calls still has its original keys. An empty or unusable list stops validation, even for an encrypted callback. A malformed or duplicate key cannot be used, but other valid key IDs still work. There is no fallback to `public.key`.
+Use `$factory->validateAndParseData($_GET)` or `WebToPay::validateAndParseData()` to check the callback fields before loading keys. Calling `getCallbackValidator()` directly loads the keys immediately. Request a new validator for each callback because a validator retains its original list. Even encrypted callbacks require a usable list. A malformed or duplicate key leaves other valid IDs usable. There is no fallback to `public.key`.
 
-Catch `WebToPayException`. If validation or processing fails, do not return `OK`. Log the error class and code privately. Keep passwords, callback data, signatures, full exception text, and stack traces out of logs and public responses. For connection and file errors, `getPrevious()` holds the technical cause. The demo writes that cause to the PHP error log. Keep the log private.
+Catch `WebToPayException`. If validation or processing fails, do not return `OK`. In a private log, record the error class, code, and safe diagnostic message. For connection and configuration errors, include the message from `getPrevious()` when available. Keep the demo’s PHP error log private. Never log the exception as a string, stack traces, passwords, callback payloads, signatures, or raw SMS responses. Keep diagnostics out of public responses.
 
-- Alert on `E_SERVICE`. Check the key service and retry when it recovers.
+- Alert on `WebToPay_Exception_Configuration`. Check for a missing or invalid saved list, missing OpenSSL or JSON support, and a missing password. Below PHP 7.1, a callback without signature fields can also cause this error because decryption is unavailable.
+- If callback validation raises `E_SERVICE`, check the key service. The client can retry a temporary key download failure once within its original time budget. If `smsAnswer()` raises `E_SERVICE`, check delivery before retrying. Never repeat an SMS answer automatically.
 - For repeated `E_DECRYPTION` errors, check the project password and whether the handler forwards the signature fields. Damaged data can also cause this error.
-- Repeated `E_UNKNOWN_KEY_ID` errors can mean the list is stale. Check the published list for the correct environment. Never trust a key supplied by a caller.
-- For a signed callback, alert on missing `ss4` or `ss4_kid`. Check the project version and parameter filters. If both fields are missing, the library may try decryption.
+- Repeated `E_UNKNOWN_KEY_ID` errors can mean the list is stale. Check the published list for the correct environment. For saved lists, the message includes the file age when available. Never trust a key supplied by a caller.
+- Alert on `E_MISSING_SIGNATURE` when a signed callback lacks `ss4` or `ss4_kid`. Check the project version and parameter filters. If all signature fields are missing or empty, the library tries decryption.
 
 ### Separately configured sandbox
 
@@ -125,7 +130,7 @@ $paymentUrl = $factory->getRequestBuilder()->buildRequestUrlFromData($payment);
 ```
 
 In the callback endpoint, create the same sandbox factory and call
-`$factory->getCallbackValidator()->validateAndParseData($_GET)`. If you override routes for a mock, set `callbackSigningKeys` too. Otherwise the factory uses Paysera's list for the selected environment. Key downloads require HTTPS. The static methods never use the sandbox file.
+`$factory->validateAndParseData($_GET)`. If you override routes for a mock, set `callbackSigningKeys` too. Otherwise the factory uses Paysera's list for the selected environment. Key downloads require HTTPS. The static methods never use the sandbox file.
 
 ### Publishing signing keys
 
@@ -149,18 +154,20 @@ Below PHP 5.6 the library uses the curl extension when it is loaded, because PHP
 the certificate's common name. Without curl it uses streams with the common name check.
 The library tries another CA bundle only after a certificate or CA failure.
 
-1. The `caFile` factory option adds a trusted bundle, for example `'/path/ca.pem'`.
+1. The `caFile` factory option adds a trusted bundle for key downloads only, for example `'/path/ca.pem'`. Payment method and SMS requests use the PHP stream settings.
 2. PHP 5.6 and later and curl can use the default trust store.
 3. PHP 5.6 and later can use the file specified by `openssl.cafile`.
 4. The library also checks common system bundles in `/etc/ssl` and `/etc/pki`.
 
 ### Using a saved list
 
-If the host cannot download the list over verified HTTPS, wait until Paysera publishes the first key. Download the correct list over verified HTTPS on another computer. Download to a temporary file in the same directory as the saved list. Verify that the new list contains a usable key for the current sender. Then rename the temporary file over the saved list. Never deploy a test list to production.
+On busy sites, schedule a refresh of the saved list to avoid a remote request per callback. Refresh regularly, for example every hour, and after each rotation notice. Alert on refresh failures. If the host cannot download the list over verified HTTPS, use another trusted computer. Wait for Paysera to publish the first key.
+
+Download the correct list over verified HTTPS to a temporary file in the same directory as the saved list. Verify that the list contains the current key and any announced replacement. Rename the temporary file over the saved list. Never deploy a test list to production.
 
 Save `callback-signing-keys.json` next to the file you include (in `src` for `src/includes.php`). Use `callback-signing-keys-sandbox.json` for the sandbox. Verify that the file reaches the server. If an older Git ignore rule hides it, you may need `git add -f` for the public list.
 
-With Composer, keep files outside `vendor`. Set `callbackSigningKeysFile` for production and `sandboxCallbackSigningKeysFile` for the sandbox. If you configure a path, supply a separate file for each environment you use. A missing, shared, or invalid configured file raises `WebToPay_Exception_Configuration`. Refresh the file before a rotation and remove withdrawn keys promptly. The library cannot update the saved list for you.
+With Composer, keep files outside `vendor`. Set `callbackSigningKeysFile` for production and `sandboxCallbackSigningKeysFile` for the sandbox. If you configure a path, supply a separate file for each environment you use. A missing, shared, or invalid configured file raises `WebToPay_Exception_Configuration`. Refresh the file before a rotation and remove withdrawn keys promptly. The library cannot update the saved list for you. A saved list takes precedence even when a key ID is unknown. To resume downloads, remove the default file or clear the configured paths and remove any default file.
 
 The options `caFile`, `callbackSigningKeysFile`, and `sandboxCallbackSigningKeysFile` work only with a `WebToPay_Factory` that you create.
 The static calls, such as `WebToPay::validateAndParseData` and `WebToPay::checkResponse`, cannot name another file:

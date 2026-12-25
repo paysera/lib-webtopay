@@ -23,7 +23,12 @@ function record_callback(array $response, $test) {
     if ($response['type'] !== 'macro' || !isset($response['status'])) {
         throw new Exception('Expected a payment callback');
     }
-    if (in_array($response['status'], array('0', '2', '4'), true)) {
+    if (in_array($response['status'], array('0', '2'), true)) {
+        return;
+    }
+    if ($response['status'] === '4') {
+        $ids = array_intersect_key($response, array('projectid' => true, 'orderid' => true, 'requestid' => true));
+        error_log('Payment report for reconciliation: ' . http_build_query(array_filter($ids, 'is_string'), '', '&'));
         return;
     }
     update_data(function (&$data) use ($response, $test) {
@@ -33,7 +38,7 @@ function record_callback(array $response, $test) {
         }
         $order = &$data['orders'][$orderId];
         if ($response['status'] === '3') {
-            $order['additionalResponse'] = $response;
+            $order['additionalResponse'] = payment_details($response);
             return;
         }
         $orderTest = isset($order['test']) ? $order['test'] : (string) $test;
@@ -48,8 +53,14 @@ function record_callback(array $response, $test) {
         if ($response['status'] === WebToPay::STATUS_REFUND) {
             record_refund($order, $response);
         } elseif ($response['status'] === WebToPay::STATUS_PAYMENT_CONFIRMED) {
-            if (!isset($order['response'])) {
-                $order['response'] = $response;
+            if (isset($order['response'])) {
+                return;
+            }
+            $order['response'] = payment_details($response);
+            if (!empty($order['refunds'])) {
+                $order['status'] = 'Needs review';
+                error_log('Payment confirmed after refund. Reconcile order ' . (int) $orderId . ' with Paysera.');
+                return;
             }
             $order['status'] = 'done';
         } else {
@@ -65,15 +76,10 @@ if ($answer === 'callback') {
         record_callback($response, $config['test']);
         echo 'OK';
     } catch (Exception $e) {
-        log_failure('Payment callback', $e);
+        log_failure('Payment callback', $e, isset($response['orderid']) ? $response['orderid'] : null);
         echo 'FAIL';
     }
 } elseif ($answer === 'accept') {
-    try {
-        WebToPay::validateAndParseData($_GET, $config['projectid'], $config['sign_password']);
-    } catch (Exception $e) {
-        log_failure('Payment return', $e);
-    }
     echo template('Check your payment status on the <a href="orders.php">Orders</a> page.');
 } else {
     echo template('<div class="error">Payment rejected.</div>');
