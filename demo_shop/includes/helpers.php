@@ -36,7 +36,13 @@ function redirect_to($url) {
 }
 
 function log_failure($operation, Exception $error) {
-    error_log($operation . ' failed: ' . get_class($error) . ' (' . $error->getCode() . ')');
+    $message = $operation . ' failed: ' . get_class($error) . ' (' . $error->getCode() . ')';
+    if ($error->getPrevious() !== null && ($error instanceof WebToPay_Exception_Configuration
+        || ($error instanceof WebToPayException && $error->getCode() === WebToPayException::E_SERVICE))
+    ) {
+        $message .= ' ' . str_replace(array("\r", "\n"), ' ', $error->getPrevious()->getMessage());
+    }
+    error_log($message);
 }
 
 function sms_details(array $message) {

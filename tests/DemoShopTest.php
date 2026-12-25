@@ -136,6 +136,13 @@ class DemoShopTest extends TestCase {
         $this->assertSame($before, file_get_contents($file));
     }
 
+    public function testSavedListFailureLogsTheCauseOnlyInThePrivateLog() {
+        file_put_contents($this->dir . '/src/callback-signing-keys.json', '{"keys":[]}');
+        $this->assertSame('FAIL', $this->finish($this->start('response', $this->payment('1'))));
+        $this->assertNotFalse(strpos($this->log(), 'No usable key in the callback signing key list'));
+        $this->assertFalse(strpos($this->log(), 'callback-signing-keys.json'));
+    }
+
     public function testStorageFailureDoesNotAcknowledgeCallbacksOrReplaceOrders() {
         $this->finish($this->start('request'));
         $file = $this->shop . '/var/data.php';
