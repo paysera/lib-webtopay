@@ -161,6 +161,7 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
                 $this->fail('Expected a refusal of key id ' . $keyId);
             } catch (WebToPay_Exception_Callback $exception) {
                 $this->assertSame($expectedMessage, $exception->getMessage());
+                $this->assertSame($keyId === 'k2' ? WebToPayException::E_UNKNOWN_KEY_ID : 0, $exception->getCode());
             }
         }
     }

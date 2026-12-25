@@ -11,8 +11,23 @@ if (!isset($shopItems[$id])) {
 }
 $item = $shopItems[$id];
 
-$data = load_data();
-$orderid = isset($data['orderid']) ? $data['orderid'] + 1 : 1;
+try {
+    $orderid = update_data(function (&$data) use ($item, $post, $config) {
+        $id = isset($data['orderid']) ? $data['orderid'] + 1 : 1;
+        $data['orderid'] = $id;
+        $data['orders'][$id] = array(
+            'item' => $item,
+            'test' => (string) $config['test'],
+            'status' => 'new',
+            'additionalData' => $post,
+        );
+        return $id;
+    });
+} catch (Exception $e) {
+    log_failure('Order creation', $e);
+    http_response_code(500);
+    exit('FAIL');
+}
 
 $order = array(
     'amount' => $item['price'],
@@ -20,12 +35,6 @@ $order = array(
     'orderid' => $orderid,
 );
 
-$data['orderid'] = $orderid;
-$data['orders'][$orderid] = array('item' => $item, 'status' => 'new', 'additionalData' => $post);
-save_data($data);
-
-// this method builds request and sends Location header for redirecting to payment site
-// as an alternative, you can use WebToPay::buildRequest and make auto-post form
 WebToPay::redirectToPayment(array_merge(
     $post,
     $config,

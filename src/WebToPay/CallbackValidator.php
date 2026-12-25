@@ -59,17 +59,24 @@ class WebToPay_CallbackValidator {
         }
     }
 
+    public static function hasSignatureField(array $requestData) {
+        return isset($requestData['ss1'])
+            || isset($requestData['ss2'])
+            || isset($requestData['ss3'])
+            || isset($requestData['ss4'])
+            || isset($requestData['ss4_kid']);
+    }
+
+    /**
+     * @return array{type:'macro',status:WebToPay::STATUS_PAYMENT_CONFIRMED,...}
+     *     |array{type:'macro',status:WebToPay::STATUS_REFUND,refund_amount:string,refund_currency:string,refund_timestamp:string,...}
+     *     |array{type:'macro'|'micro',status?:string,...}
+     */
     public function validateAndParseData(array $requestData) {
         self::validateRequestFields($requestData);
         $data = $requestData['data'];
 
-        if (
-            isset($requestData['ss1'])
-            || isset($requestData['ss2'])
-            || isset($requestData['ss3'])
-            || isset($requestData['ss4'])
-            || isset($requestData['ss4_kid'])
-        ) {
+        if (self::hasSignatureField($requestData)) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback('Invalid sign parameters, check $_GET length limit');
             }
@@ -77,7 +84,9 @@ class WebToPay_CallbackValidator {
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
             if (null === $this->password || '' === (string) $this->password) {
-                throw new WebToPay_Exception_Configuration('You have to provide project password');
+                throw new WebToPay_Exception_Configuration(
+                    'No signature fields received. Encrypted callbacks require a project password.'
+                );
             }
 
             $queryString = $this->util->decryptGCM(
@@ -86,7 +95,7 @@ class WebToPay_CallbackValidator {
             );
 
             if (null === $queryString) {
-                throw new WebToPay_Exception_Callback('Callback data decryption failed');
+                throw new WebToPay_Exception_Callback('No signature fields received. Callback data decryption failed.');
             }
         }
         $request = $this->util->parseHttpQuery($queryString);

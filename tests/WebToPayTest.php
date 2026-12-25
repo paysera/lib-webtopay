@@ -8,25 +8,48 @@ use PHPUnit\Framework\TestCase;
 class WebToPayTest extends TestCase {
 
     public function testMalformedRequestsAreRefusedBeforeLoadingKeys() {
+        $missingSignature = 'Missing callback field: ss4. Read Callback signatures in the README '
+            . 'before changing Used documentation version to 4.0.';
         foreach (array(
-            array(),
-            array('data' => ''),
-            array('data' => array('x')),
-            array('data' => 'x', 'ss2' => array('y')),
-        ) as $request) {
+            array(array(), '"data" parameter not found'),
+            array(array('data' => ''), '"data" parameter is empty'),
+            array(array('data' => array('x')), '"data" parameter must be a string'),
+            array(array('data' => 'x', 'ss2' => array('y')), '"ss2" parameter must be a string'),
+            array(array('data' => 'x', 'ss2' => 'y'), $missingSignature),
+            array(array('data' => 'x', 'ss4_kid' => 'k1', 'ss4' => null), $missingSignature),
+            array(array('data' => 'x', 'ss4' => 'YQ=='), 'Missing callback field: ss4_kid'),
+            array(array('data' => 'x', 'ss4' => '', 'ss4_kid' => 'k1'), 'Invalid callback field: ss4'),
+            array(array('data' => 'x', 'ss4' => '!a', 'ss4_kid' => 'k1'), 'Invalid callback field: ss4'),
+            array(array('data' => 'x', 'ss4' => 'YQ==', 'ss4_kid' => 'k 1'), 'Malformed callback signing key id'),
+        ) as $case) {
+            list($request, $message) = $case;
             try {
-                WebToPay::validateAndParseData($request, 123, 'secret');
+                WebToPay::validateAndParseData($request, null, 'secret');
                 $this->fail('The malformed request was accepted');
             } catch (WebToPay_Exception_Callback $exception) {
-                $this->assertNotSame('', $exception->getMessage());
+                $this->assertSame($message, $exception->getMessage());
+            }
+        }
+    }
+
+    public function testWellFormedRequestsReachFactoryProjectIdCheck() {
+        foreach (array(
+            array('data' => 'x', 'ss4' => 'YQ==', 'ss4_kid' => 'k1'),
+            array('data' => 'x', 'ss4' => null, 'ss4_kid' => null),
+        ) as $request) {
+            try {
+                WebToPay::validateAndParseData($request, null, 'secret');
+                $this->fail('Accepted a request without a project ID');
+            } catch (WebToPay_Exception_Configuration $exception) {
+                $this->assertSame('You have to provide project ID', $exception->getMessage());
             }
         }
     }
 
     public function testCheckResponseLogsOnlyTheCallbackError() {
         $log = tempnam(sys_get_temp_dir(), 'webtopay-log');
-        $query = array('data' => 'private-data', 'ss2' => array('private-signature'));
-        $options = array('projectid' => 123, 'sign_password' => 'private-password', 'log' => $log);
+        $query = array('data' => 'private-data', 'ss2' => array('private-signature'), 'orderid' => 'private-forged');
+        $options = array('sign_password' => 'private-password', 'log' => $log);
         try {
             WebToPay::checkResponse($query, $options);
         } catch (WebToPay_Exception_Callback $exception) {
@@ -40,6 +63,35 @@ class WebToPayTest extends TestCase {
         }
         unlink($log);
         $this->fail('The malformed request was accepted');
+    }
+
+    public function testPrivateLogIdentifiersAreLimitedToTheCallbackTypeAndOneLine() {
+        $format = new ReflectionMethod('WebToPay', 'formatLogIdentifiers');
+        $format->setAccessible(true);
+        $data = array(
+            'orderid' => "a\r\nb c",
+            'requestid' => '12',
+            'status' => '5',
+            'id' => "4\n2",
+            'msg' => 'private-text',
+            'sign_password' => 'private-password',
+            'ss4' => 'private-signature',
+        );
+        $this->assertSame(' orderid=ab%20c requestid=12 status=5', $format->invoke(null, $data, 'macro'));
+        $this->assertSame(' id=42', $format->invoke(null, $data, 'micro'));
+        $this->assertSame('', $format->invoke(null, array('orderid' => array('private')), 'macro'));
+    }
+
+    public function testPrivateLogIncludesLocalTechnicalReasonsAndOmitsSmsResponse() {
+        $format = new ReflectionMethod('WebToPay', 'formatLogError');
+        $format->setAccessible(true);
+        $reason = new Exception("set\ncaFile");
+        $service = new WebToPayException('Connection failed', WebToPayException::E_SERVICE, $reason);
+        $file = new WebToPay_Exception_Configuration('Invalid saved list', 0, $reason);
+        $sms = new WebToPayException('private-response', WebToPayException::E_SMS_ANSWER, $reason);
+        $this->assertSame('WebToPayException (10): Connection failed (set caFile)', $format->invoke(null, $service));
+        $this->assertSame('WebToPay_Exception_Configuration (0): Invalid saved list (set caFile)', $format->invoke(null, $file));
+        $this->assertSame('WebToPayException (7): SMS answer failed', $format->invoke(null, $sms));
     }
 
     public function testGetPaymentUrl() {

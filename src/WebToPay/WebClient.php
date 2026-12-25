@@ -43,7 +43,7 @@ class WebToPay_WebClient {
         $fp = @fsockopen($host, $port, $errno, $errstr, self::GET_CONNECT_TIMEOUT);
         if (!$fp) {
             $message = stripos($errstr, 'timed out') !== false ? 'HTTP request timed out' : 'Cannot connect to ' . $url['host'];
-            throw new WebToPayException($message, WebToPayException::E_SERVICE);
+            throw new WebToPayException($message, WebToPayException::E_SERVICE, new Exception($errno . ' ' . $errstr));
         }
 
         $parts = explode("\r\n\r\n", $this->requestFromStream($fp, $url, $deadline), 2);
@@ -90,15 +90,29 @@ class WebToPay_WebClient {
                 $this->checkStreamDeadline($fp, $deadline);
                 throw new WebToPayException('Cannot send HTTP request', WebToPayException::E_SERVICE);
             }
-            do {
-                $this->setRemainingStreamTimeout($fp, $deadline);
+            if (!stream_set_blocking($fp, false)) {
+                throw new WebToPayException('Cannot configure HTTP response stream', WebToPayException::E_SERVICE);
+            }
+            while (!feof($fp)) {
                 $chunk = @fread($fp, 8192);
-                $this->checkStreamDeadline($fp, $deadline);
-                if ($chunk === false || ($chunk === '' && !feof($fp))) {
+                $remaining = (int) ceil($this->remainingTime($deadline) * 1000000);
+                if ($chunk !== false && $chunk !== '') {
+                    $response .= $chunk;
+                    continue;
+                }
+                if (feof($fp)) {
+                    break;
+                }
+                $read = array($fp);
+                $write = $except = null;
+                $ready = @stream_select($read, $write, $except, (int) ($remaining / 1000000), $remaining % 1000000);
+                if ($ready === false) {
                     throw new WebToPayException('Cannot read HTTP response', WebToPayException::E_SERVICE);
                 }
-                $response .= $chunk;
-            } while (!feof($fp));
+                if ($ready === 0) {
+                    throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
+                }
+            }
         } catch (Exception $exception) {
             fclose($fp);
             throw $exception;

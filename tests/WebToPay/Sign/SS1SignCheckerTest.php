@@ -12,23 +12,22 @@ class WebToPay_Sign_SS1SignCheckerTest extends TestCase {
      */
     protected $signChecker;
 
-    /**
-     * Sets up this test
-     */
-    public function setUp(): void {
+    /** @before */
+    public function createSignChecker() {
         $this->signChecker = new WebToPay_Sign_SS1SignChecker('secret');
     }
 
-    /**
-     * Should throw exception if not all required parameters are passed
-     */
     public function testCheckSignWithoutInformation() {
-        $this->expectException(WebToPay_Exception_Callback::class);
-        $this->signChecker->checkSign(array(
-            'projectid' => '123',
-            'ss1' => 'asd',
-            'ss2' => 'zxc',
-        ));
+        try {
+            $this->signChecker->checkSign(array(
+                'projectid' => '123',
+                'ss1' => 'asd',
+                'ss2' => 'zxc',
+            ));
+            $this->fail('The signature checker accepted a request without data');
+        } catch (WebToPay_Exception_Callback $exception) {
+            $this->assertSame('Not enough parameters in callback. Possible version mismatch', $exception->getMessage());
+        }
     }
 
     /**

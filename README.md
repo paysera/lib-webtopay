@@ -65,32 +65,33 @@ For a signed callback the library checks only `ss4` against the key identified b
 
 ### Payment and refund status
 
-`WebToPay::VERSION` is the protocol version, now 4.0.0. Like other requests from 1.9, new orders include `request_amount`, `request_currency`, `pay_amount`, and `pay_currency` in callbacks. Refunds generate status 5 with `refund_*` fields. Only status 1 confirms payment. Replace the status-1-only `checkResponse()` with `validateAndParseData()` to process refunds. Record refunds separately, including partial refunds. The demo groups identical refund notifications in the same second. Reconcile ambiguous cases against Paysera's records.
+`WebToPay::VERSION` is the protocol version, now 4.0.0. Like other requests from 1.9, new orders include `request_amount`, `request_currency`, `pay_amount`, and `pay_currency` in callbacks. Refunds generate status 5 with `refund_*` fields. Both `WebToPay::validateAndParseData()` and `WebToPay_CallbackValidator::validateAndParseData()` can return refunds. Check `status` before fulfilling an order. Only status 1 confirms payment. Replace the status-1-only `checkResponse()` with `validateAndParseData()` to process refunds. Record refunds separately, including partial refunds. The demo logs and groups identical refund notifications in the same second. Reconcile ambiguous cases against Paysera's records.
 
 A 4.0.0 repeat request can restore an order created with 1.6. The callback keeps the original request version. The project setting ensures ss4 for these orders.
 
 ### Switch a project to ss4
 
 1. **Prepare every integration that shares the project ID.** Stage an ss4 handler for every shop, worker, and refund endpoint before changing the setting or sending any live 4.0 request. Use the 4.0.0 line, the 1.10.0 line for the older API, or a compatible custom handler. Check the release is available before installing it.
-2. **Test Checkout Classic on production.** Check whether *Allow test payments* is already enabled. Turn it on if needed. Use the normal payment page redirect with `test=1` and send the callback to the prepared handler. Keep `useSandbox` off. Test requests do not set the automatic mark.
+   - Pass the whole query to `validateAndParseData()` unchanged. If you filter parameters, allow `data`, `ss4`, and `ss4_kid` for signed callbacks. Forward `data` alone for encrypted callbacks.
+2. **Test Checkout Classic on production.** Check whether *Allow test payments* is already enabled. Turn it on if needed. Create a new order through the normal payment page redirect with `test=1` and send the callback to the prepared handler. Keep `useSandbox` off. The `test=1` request does not mark the project. Avoid `buildRepeatRequest()` during testing. It omits `test` and can mark the project even for a test order.
    - For signed callbacks, check that `data`, `ss4`, and `ss4_kid` arrive, that the ID appears in the production key list, and that `validateAndParseData()` succeeds. For encrypted callbacks, verify decryption instead.
    - Match the order ID, amount, currency, and test flag against your records. Accept `test=1` only for an order created as a test. Never fulfil a live order from a test callback, even with status 1.
    - After testing, restore the previous *Allow test payments* setting. If you enabled it for this test, turn it off.
 3. **Save *Used documentation version* as 4.0** in the Paysera project settings. If the option is unavailable, postpone the switch. This setting covers earlier payments, repeat requests, refunds, and retries that could otherwise lack `ss4`.
 4. **Immediately activate all prepared handlers.** SMS callbacks and other callbacks without a request version can use the project version and lose legacy signatures as soon as you save the setting. Older handlers may refuse callbacks during the gap. Keep the gap shorter than the remaining retry window. Paysera normally retries payment and refund callbacks 15 minutes, 1 hour, 3 hours, and 1 day after creation. An older callback may already be on its last attempt.
-5. **Verify delivery** on every integration. For live orders, omit `test` or set it to `0`. Confirm payment only from a validated server callback with status 1. Signed return data at `accepturl` follows the same signature rules, but the buyer may never return and Paysera does not retry the redirect. Check for missed notifications as described below.
+5. **Verify delivery** on every integration. For live orders, omit `test` or set it to `0`. Confirm payment only from a validated server callback with status 1. Signed return data at `accepturl` follows the same signature rules, but the buyer may never return and Paysera does not retry the redirect. If return data fails validation, show "Your payment is being processed" and wait for the server callback.
 
 ### Recover missed notifications
 
-- **Payment confirmation (status 1).** Repeat the confirmation from *Received payments*. Process each payment only once.
-- **Refund (status 5).** Verify the signature or decrypt the callback as for a payment. Record each refund separately using the `refund_*` fields. If a refund notification is missing, reconcile the refund against Paysera's records. Repeating a payment sends status 1 and cannot recover a refund.
-- **SMS.** Use the separate repeat action in the SMS list.
+- **Payment confirmation (status 1).** Request a repeat from *Received payments*. Check the returned status. A payment report can have status 4. Only status 1 confirms payment. Process each payment once.
+- **Refund (status 5).** Verify the signature or decrypt the callback as for a payment. Record each refund separately using the `refund_*` fields. If a refund notification is missing, reconcile the refund against Paysera's records. Repeating a payment cannot recover a refund notification.
+- **SMS.** Reconcile missed messages against the SMS list.
 
 Make processing safe to repeat and return HTTP 200 with the body `OK` after processing.
 
 ### What changes on a shared project
 
-Both releases send payment requests with protocol version 4.0.0. A live, signed `data` and `sign` request with version 4.0 or later can mark the whole project for ss4, even before you change the setting. Installing files alone does not set the mark. The automatic mark depends on the project's stored options and can be absent, so use the setting even if a new payment works.
+Library versions 4.0.0 and 1.10.0 send payment requests with protocol version 4.0.0. A live, signed `data` and `sign` request with version 4.0 or later can mark the whole project for ss4, even before you change the setting. Installing files alone does not set the mark. The automatic mark depends on the project's stored options and can be absent, so use the setting even if a new payment works.
 
 While Paysera still sends legacy signatures, signed callbacks for requests from 1.6 include `ss1` and `ss2`, plus `ss3` from 1.9. Paysera can stop sending them for 4.0 callbacks on marked projects. A mark alone does not remove them from another shop's explicit 1.6 request. A separate rollout can remove them for the whole project, including older requests. Migrate before the planned legacy cutoff on 30 June 2027.
 
@@ -102,7 +103,11 @@ Use the [production key list](https://www.paysera.com/download/callback-signing-
 
 Call `getCallbackValidator()` for each callback. Each call reads the list again. A validator you keep between calls still has its original keys. An empty or unusable list stops validation, even for an encrypted callback. A malformed or duplicate key cannot be used, but other valid key IDs still work. There is no fallback to `public.key`.
 
-Catch `WebToPayException` and alert on key errors. A download failure or unusable remote list raises `E_SERVICE`. Retry after the service recovers. Log the error class and code privately. Keep passwords, callback data and signatures out of logs and public responses.
+Catch `WebToPayException`. If validation or processing fails, do not return `OK`. Log the error class and code privately. Keep passwords, callback data, signatures, and stack traces out of logs and public responses. For connection and file errors, inspect `getPrevious()` privately for the cause.
+
+- Alert on `E_SERVICE`. Check the key service and retry when it recovers.
+- Repeated `E_UNKNOWN_KEY_ID` errors can mean the list is stale. Check the published list for the correct environment. Never trust a key supplied by a caller.
+- For a signed callback, alert on missing `ss4` or `ss4_kid`. Check the project version and parameter filters. If both fields are missing, the library may try decryption.
 
 ### Separately configured sandbox
 
@@ -118,6 +123,16 @@ $paymentUrl = $factory->getRequestBuilder()->buildRequestUrlFromData($payment);
 
 In the callback endpoint, create the same sandbox factory and call
 `$factory->getCallbackValidator()->validateAndParseData($_GET)`. If you override routes for a mock, set `callbackSigningKeys` too. Otherwise the factory uses Paysera's list for the selected environment. Key downloads require HTTPS. The static methods never use the sandbox file.
+
+### Publishing signing keys
+
+Publish a JSON object with a `keys` array. Each entry has three string fields.
+
+- `kid` is a unique ID of 1 to 64 ASCII letters, digits, dots, underscores, or hyphens. Repeating an ID disables it, even if the entries are identical.
+- `alg` is `RS256`, `RS384`, or `RS512` for RSA keys of at least 3072 bits, `ES256` for `prime256v1` or `ES384` for `secp384r1`.
+- `public_key` is a PEM public key starting with `-----BEGIN PUBLIC KEY-----`.
+
+Alert on duplicate IDs. Before switching senders, use the library to verify a callback signed with the new key against the published list.
 
 ### Signature format
 
@@ -138,13 +153,13 @@ The library tries another CA bundle only after a certificate or CA failure.
 
 ### Using a saved list
 
-If the host cannot download the list over verified HTTPS, wait until Paysera publishes the first key. Download the correct list over verified HTTPS on another computer. Check that it holds a usable key. Never deploy a test list to production.
+If the host cannot download the list over verified HTTPS, wait until Paysera publishes the first key. Download the correct list over verified HTTPS on another computer. Download to a temporary file in the same directory as the saved list. Verify that the new list contains a usable key for the current sender. Then rename the temporary file over the saved list. Never deploy a test list to production.
 
 Save `callback-signing-keys.json` next to the file you include (in `src` for `src/includes.php`). Use `callback-signing-keys-sandbox.json` for the sandbox. Verify that the file reaches the server. If an older Git ignore rule hides it, you may need `git add -f` for the public list.
 
-With Composer, keep the file outside `vendor` and pass its local path to the factory as `callbackSigningKeysFile`. An explicit path takes precedence in both environments, so use separate factories and files. A missing or invalid configured file raises `WebToPay_Exception_Configuration`. Refresh the file before a rotation and remove withdrawn keys promptly. The library cannot update the saved list for you.
+With Composer, keep files outside `vendor`. Set `callbackSigningKeysFile` for production and `sandboxCallbackSigningKeysFile` for the sandbox. If you configure a path, supply a separate file for each environment you use. A missing, shared, or invalid configured file raises `WebToPay_Exception_Configuration`. Refresh the file before a rotation and remove withdrawn keys promptly. The library cannot update the saved list for you.
 
-The options `caFile` and `callbackSigningKeysFile` work only with a `WebToPay_Factory` that you create.
+The options `caFile`, `callbackSigningKeysFile`, and `sandboxCallbackSigningKeysFile` work only with a `WebToPay_Factory` that you create.
 The static calls, such as `WebToPay::validateAndParseData` and `WebToPay::checkResponse`, cannot name another file:
 they use the saved file next to WebToPay.php when it exists, and download the key list otherwise.
 

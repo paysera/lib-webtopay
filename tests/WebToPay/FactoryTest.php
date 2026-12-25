@@ -17,10 +17,8 @@ class WebToPay_FactoryTest extends TestCase {
      */
     protected $factoryWithoutConfiguration;
 
-    /**
-     * Sets up this test
-     */
-    public function setUp(): void {
+    /** @before */
+    public function createFactories() {
         $this->factory = new WebToPay_Factory(array(
             'projectId' => '123',
             'password' => 'abc',
@@ -68,35 +66,22 @@ class WebToPay_FactoryTest extends TestCase {
         $this->assertInstanceOf('WebToPay_PaymentMethodListProvider', $provider);
     }
 
-    /**
-     * Tests exception
-     */
-    public function testGetCallbackValidatorWithoutConfiguration() {
-        $this->expectException(WebToPay_Exception_Configuration::class);
-        $this->factoryWithoutConfiguration->getCallbackValidator();
+    public function missingConfigurationCases() {
+        return array(
+            array('getCallbackValidator', 'You have to provide project ID'),
+            array('getRequestBuilder', 'You have to provide project password to sign request'),
+            array('getSmsAnswerSender', 'You have to provide project password'),
+            array('getPaymentMethodListProvider', 'You have to provide project ID'),
+        );
     }
 
-    /**
-     * Tests exception
-     */
-    public function testGetRequestBuilderWithoutConfiguration() {
-        $this->expectException(WebToPay_Exception_Configuration::class);
-        $this->factoryWithoutConfiguration->getRequestBuilder();
-    }
-
-    /**
-     * Tests exception
-     */
-    public function testGetSmsAnswerSenderWithoutConfiguration() {
-        $this->expectException(WebToPay_Exception_Configuration::class);
-        $this->factoryWithoutConfiguration->getSmsAnswerSender();
-    }
-
-    /**
-     * Tests exception
-     */
-    public function testGetPaymentMethodListProviderWithoutConfiguration() {
-        $this->expectException(WebToPay_Exception_Configuration::class);
-        $this->factoryWithoutConfiguration->getPaymentMethodListProvider();
+    /** @dataProvider missingConfigurationCases */
+    public function testGetterWithoutConfiguration($method, $message) {
+        try {
+            $this->factoryWithoutConfiguration->$method();
+            $this->fail($method . ' accepted missing configuration');
+        } catch (WebToPay_Exception_Configuration $exception) {
+            $this->assertSame($message, $exception->getMessage());
+        }
     }
 }

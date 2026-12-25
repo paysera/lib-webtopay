@@ -211,6 +211,8 @@ class WebToPay_WebClientTlsTest extends TestCase {
         } catch (WebToPayException $exception) {
             $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
             $this->assertFalse(strpos($exception->getMessage(), 'transaction'));
+            $this->assertInstanceOf('Exception', $exception->getPrevious());
+            $this->assertFalse(strpos($exception->getPrevious()->getMessage(), 'private'));
         }
     }
 
@@ -243,15 +245,21 @@ class WebToPay_WebClientTlsTest extends TestCase {
         $this->assertSlowResponseTimesOut(true);
     }
 
-    private function assertSlowResponseTimesOut($curl) {
+    public function testStreamStopsWaitingForASilentBodyAtTheDownloadDeadline() {
+        $this->assertSlowResponseTimesOut(false, '/silent');
+    }
+
+    private function assertSlowResponseTimesOut($curl, $path = '/slow') {
         $server = self::startServer('127.0.0.1');
         $client = new WebToPay_WebClientTlsTest_ClientWithShortTimeout($server['certificate'], $curl);
+        $start = microtime(true);
         try {
-            $client->getKeyMaterial('https://127.0.0.1:' . $server['port'] . '/slow');
+            $client->getKeyMaterial('https://127.0.0.1:' . $server['port'] . $path);
             $this->fail('Expected a download timeout');
         } catch (WebToPayException $exception) {
             $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
             $this->assertNotFalse(strpos($exception->getMessage(), 'timed out'), $exception->getMessage());
+            $this->assertLessThan(2.5, microtime(true) - $start);
         }
     }
 
@@ -394,6 +402,9 @@ while (true) {
     $request = fread($client, 8192);
     if (strpos($request, "?unavailable") !== false) {
         fwrite($client, "HTTP/1.0 503 Service Unavailable\r\n\r\n");
+    } elseif (strpos($request, "GET /silent ") === 0) {
+        fwrite($client, "HTTP/1.0 200 OK\r\n\r\n");
+        sleep(3);
     } elseif (strpos($request, "GET /slow ") === 0) {
         fwrite($client, "HTTP/1.0 200 OK\r\n\r\n");
         for ($i = 0; $i < 10; $i++) {

@@ -1,8 +1,5 @@
 <?php
 
-/**
- * Creates objects. Also caches to avoid creating several instances of same objects
- */
 class WebToPay_Factory {
 
     const ENV_PRODUCTION = 'production';
@@ -81,7 +78,7 @@ class WebToPay_Factory {
      */
     public function __construct(array $configuration = array()) {
 
-        $this->configuration = array_merge(self::$defaultConfiguration, $configuration);
+        $this->configuration = array_replace_recursive(self::$defaultConfiguration, $configuration);
         $this->environment = self::ENV_PRODUCTION;
     }
 
@@ -244,7 +241,12 @@ class WebToPay_Factory {
     protected function createSignerFromSavedKeyList($file) {
         $keyList = @file_get_contents($file);
         if ($keyList === false) {
-            throw new WebToPay_Exception_Configuration('Cannot read the saved callback signing key list');
+            $reason = is_file($file) ? 'File is unreadable' : 'File is missing or not a regular file';
+            throw new WebToPay_Exception_Configuration(
+                'Cannot read the saved callback signing key list',
+                0,
+                new Exception($reason)
+            );
         }
 
         try {
@@ -259,11 +261,16 @@ class WebToPay_Factory {
      */
     protected function getCallbackSigningKeysFile() {
         if ($this->isCallbackSigningKeysFileConfigured()) {
-            $file = (string) $this->configuration['callbackSigningKeysFile'];
-            if (preg_match('#^[A-Za-z][A-Za-z0-9+.-]+:#', $file) === 1) {
-                throw new WebToPay_Exception_Configuration(
-                    'The saved callback signing key list must be a local file path'
-                );
+            $production = $this->configuredKeyListPath('callbackSigningKeysFile');
+            $sandbox = $this->configuredKeyListPath('sandboxCallbackSigningKeysFile');
+            $file = $this->environment === self::ENV_SANDBOX ? $sandbox : $production;
+            if ($file === '') {
+                throw new WebToPay_Exception_Configuration('No saved key list configured for ' . $this->environment);
+            }
+            if ($production !== '' && $sandbox !== '' && ($production === $sandbox
+                || (realpath($production) !== false && realpath($production) === realpath($sandbox)))
+            ) {
+                throw new WebToPay_Exception_Configuration('Use different key list files for production and sandbox');
             }
 
             return $file;
@@ -276,12 +283,18 @@ class WebToPay_Factory {
         );
     }
 
-    /**
-     * @return boolean
-     */
+    private function configuredKeyListPath($option) {
+        $path = isset($this->configuration[$option]) ? (string) $this->configuration[$option] : '';
+        if (preg_match('#^[A-Za-z][A-Za-z0-9+.-]+:#', $path) === 1) {
+            throw new WebToPay_Exception_Configuration('The saved callback signing key list must be a local file path');
+        }
+
+        return $path;
+    }
+
     protected function isCallbackSigningKeysFileConfigured() {
-        return isset($this->configuration['callbackSigningKeysFile'])
-            && (string) $this->configuration['callbackSigningKeysFile'] !== '';
+        return $this->configuredKeyListPath('callbackSigningKeysFile') !== ''
+            || $this->configuredKeyListPath('sandboxCallbackSigningKeysFile') !== '';
     }
 
     /**

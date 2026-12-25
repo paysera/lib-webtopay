@@ -12,10 +12,8 @@ class WebToPay_UtilTest extends TestCase {
      */
     protected $util;
 
-    /**
-     * Sets up this test
-     */
-    public function setUp(): void {
+    /** @before */
+    public function createUtil() {
         $this->util = new WebToPay_Util();
     }
 
@@ -106,14 +104,36 @@ class WebToPay_UtilTest extends TestCase {
         $this->assertNull($this->util->decryptGCM($encryptedData, 'wrong_key'));
     }
 
-    /**
-     * @param string $data - callback data string to encrypt
-     *
-     * @return string - encrypted string
-     */
+    public function testDecryptGCMRejectsTruncatedInput()
+    {
+        $this->requireGcmSupport();
+        $this->assertNull($this->util->decryptGCM('short', 'encryption_key'));
+    }
+
+    public function testDecryptGCMRequiresSupportedRuntime()
+    {
+        if (PHP_VERSION_ID >= 70100) {
+            $this->markTestSkipped('This runtime supports GCM');
+        }
+
+        try {
+            $this->util->decryptGCM(str_repeat('x', 64), 'encryption_key');
+            $this->fail('Expected a configuration error on PHP below 7.1');
+        } catch (WebToPay_Exception_Configuration $exception) {
+            $this->assertNotFalse(strpos($exception->getMessage(), 'PHP 7.1'));
+        }
+    }
+
+    private function requireGcmSupport()
+    {
+        if (PHP_VERSION_ID < 70100) {
+            $this->markTestSkipped('GCM requires PHP 7.1 or later');
+        }
+    }
+
     private function getEncryptedData($data, $key)
     {
-        // move to util test
+        $this->requireGcmSupport();
         $ivLength = openssl_cipher_iv_length(WebToPay_Util::GCM_CIPHER);
         $iv = openssl_random_pseudo_bytes($ivLength);
         $tag = '';

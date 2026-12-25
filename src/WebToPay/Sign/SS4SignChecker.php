@@ -70,11 +70,11 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     /**
      * @param array $request
      *
-     * @return boolean
+     * @return string|false
      *
      * @throws WebToPayException
      */
-    public function checkSign(array $request) {
+    public static function decodeSignature(array $request) {
         foreach (array('data', 'ss4', 'ss4_kid') as $field) {
             if (!isset($request[$field])) {
                 $message = 'Missing callback field: ' . $field;
@@ -88,21 +88,31 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             }
         }
 
+        if (preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) !== 1) {
+            throw new WebToPay_Exception_Callback('Malformed callback signing key id');
+        }
+        if (preg_match('/\s/', $request['ss4'])) {
+            return false;
+        }
+        $signature = base64_decode(strtr($request['ss4'], '-_', '+/'), true);
+        return $signature === '' ? false : $signature;
+    }
+
+    public function checkSign(array $request) {
+        $signature = self::decodeSignature($request);
+        if ($signature === false) {
+            return false;
+        }
         if (!isset($this->keysById[$request['ss4_kid']])) {
             if (array_key_exists($request['ss4_kid'], $this->keysById)) {
                 throw new WebToPayException('Unusable callback signing key', WebToPayException::E_SERVICE);
             }
             throw new WebToPay_Exception_Callback(
-                preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) === 1
-                    ? 'Unknown callback signing key id: ' . $request['ss4_kid']
-                    : 'Malformed callback signing key id'
+                'Unknown callback signing key id: ' . $request['ss4_kid'],
+                WebToPayException::E_UNKNOWN_KEY_ID
             );
         }
         $key = $this->keysById[$request['ss4_kid']];
-        $signature = base64_decode(strtr($request['ss4'], '-_', '+/'), true);
-        if ($signature === false) {
-            return false;
-        }
 
         $ok = openssl_verify(
             $request['data'],

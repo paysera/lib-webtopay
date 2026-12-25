@@ -140,7 +140,7 @@ class WebToPay_CallbackValidatorTest extends TestCase {
         $this->util->expects($this->once())->method('decryptGCM')->with($encryptedDataString, self::PROJECT_PASSWORD)->will($this->returnValue(null));
         $this->util->expects($this->never())->method('parseHttpQuery');
 
-        $this->assertRefused($request, 'Callback data decryption failed');
+        $this->assertRefused($request, 'No signature fields received. Callback data decryption failed.');
     }
 
     /**

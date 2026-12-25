@@ -34,6 +34,9 @@ class WebToPay {
      */
     const VERSION = '4.0.0';
 
+    const STATUS_PAYMENT_CONFIRMED = '1';
+    const STATUS_REFUND = '5';
+
     const LIBRARY_DIR = __DIR__;
 
     /**
@@ -167,63 +170,63 @@ class WebToPay {
     }
 
     /**
-     * Parses response from WebToPay server and validates signs.
-     *
-     * This function accepts both micro and macro responses.
-     *
-     * First parameter usualy should be $_GET array.
-     *
-     * Description about response can be found here:
-     * makro: https://developers.paysera.com/en/checkout/integrations/integration-specification
-     * mikro: https://developers.paysera.com/en/sms-keywords/current#sms_keywords_specification
-     *
-     * If response is not correct, WebToPayException will be raised.
-     *
-     * @param array $query    Response array
+     * @param array $query
      * @param array $userData
      *
      * @return array
      *
      * @throws WebToPayException
-     * @deprecated use validateAndParseData() and check status code yourself
+     * @deprecated
+     * @see WebToPay::validateAndParseData()
      */
     public static function checkResponse($query, $userData = array()) {
         $projectId = isset($userData['projectid']) ? $userData['projectid'] : null;
         $password = isset($userData['sign_password']) ? $userData['sign_password'] : null;
         $logFile = isset($userData['log']) ? $userData['log'] : null;
+        $context = 'CALLBACK';
 
         try {
             $data = self::validateAndParseData($query, $projectId, $password);
-            if ($data['type'] == 'macro' && $data['status'] != 1) {
+            if ($logFile) {
+                $context .= self::formatLogIdentifiers($data, $data['type']);
+            }
+            if ($data['type'] === 'macro'
+                && (!isset($data['status']) || $data['status'] !== self::STATUS_PAYMENT_CONFIRMED)
+            ) {
                 throw new WebToPayException('Expected status code 1', WebToPayException::E_DEPRECATED_USAGE);
             }
 
             if ($logFile) {
-                self::log('OK', 'CALLBACK', $logFile);
+                self::log('OK', $context, $logFile);
             }
             return $data;
 
         } catch (WebToPayException $exception) {
             if ($logFile) {
-                self::log('ERR', self::formatLogError($exception), $logFile);
+                self::log('ERR', $context . ' ' . self::formatLogError($exception), $logFile);
             }
             throw $exception;
         }
     }
 
     /**
-     * Parses request (query) data and validates its signature.
-     *
-     * @param array   $query        usually $_GET
+     * @param array   $query
      * @param integer $projectId
      * @param string  $password
      *
-     * @return array
+     * @return array{type:'macro',status:WebToPay::STATUS_PAYMENT_CONFIRMED,...}
+     *     |array{type:'macro',status:WebToPay::STATUS_REFUND,refund_amount:string,refund_currency:string,refund_timestamp:string,...}
+     *     |array{type:'macro'|'micro',status?:string,...}
      *
      * @throws WebToPayException
      */
     public static function validateAndParseData(array $query, $projectId, $password) {
         WebToPay_CallbackValidator::validateRequestFields($query);
+        if (WebToPay_CallbackValidator::hasSignatureField($query)
+            && WebToPay_Sign_SS4SignChecker::decodeSignature($query) === false
+        ) {
+            throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
+        }
         $factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
         $validator = $factory->getCallbackValidator();
         $data = $validator->validateAndParseData($query);
@@ -231,8 +234,6 @@ class WebToPay {
     }
 
     /**
-     * Sends SMS answer
-     *
      * @param array $userData
      *
      * @throws WebToPayException
@@ -247,6 +248,7 @@ class WebToPay {
         $text = $userData['msg'];
         $password = $userData['sign_password'];
         $logFile = isset($userData['log']) ? $userData['log'] : null;
+        $context = 'SMS ANSWER' . self::formatLogIdentifiers($userData, 'micro');
 
         try {
 
@@ -254,12 +256,12 @@ class WebToPay {
             $factory->getSmsAnswerSender()->sendAnswer($smsId, $text);
 
             if ($logFile) {
-                self::log('OK', 'SMS ANSWER', $logFile);
+                self::log('OK', $context, $logFile);
             }
 
         } catch (WebToPayException $e) {
             if ($logFile) {
-                self::log('ERR', 'SMS ANSWER ' . self::formatLogError($e), $logFile);
+                self::log('ERR', $context . ' ' . self::formatLogError($e), $logFile);
             }
             throw $e;
         }
@@ -282,10 +284,28 @@ class WebToPay {
         return $factory->getPaymentMethodListProvider()->getPaymentMethodList($currency);
     }
 
+    private static function formatLogIdentifiers(array $data, $type) {
+        $fields = $type === 'macro' ? array('orderid', 'requestid', 'status') : array('id');
+        $context = '';
+        foreach ($fields as $field) {
+            if (isset($data[$field]) && (is_string($data[$field]) || is_int($data[$field]))) {
+                $value = str_replace(array("\r", "\n"), '', (string) $data[$field]);
+                $context .= ' ' . $field . '=' . rawurlencode($value);
+            }
+        }
+        return $context;
+    }
+
     private static function formatLogError(WebToPayException $exception) {
         $message = $exception->getCode() === WebToPayException::E_SMS_ANSWER
             ? 'SMS answer failed'
-            : str_replace(array("\r", "\n"), ' ', $exception->getMessage());
+            : $exception->getMessage();
+        if ($exception->getPrevious() !== null
+            && ($exception->getCode() === WebToPayException::E_SERVICE || $exception instanceof WebToPay_Exception_Configuration)
+        ) {
+            $message .= ' (' . $exception->getPrevious()->getMessage() . ')';
+        }
+        $message = str_replace(array("\r", "\n"), ' ', $message);
         return sprintf('%s (%d): %s', get_class($exception), $exception->getCode(), $message);
     }
 

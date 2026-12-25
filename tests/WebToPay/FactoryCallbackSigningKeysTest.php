@@ -41,15 +41,7 @@ class WebToPay_FactoryCallbackSigningKeysTest_Factory extends WebToPay_Factory {
     }
 
     protected function getCallbackSigningKeysFile() {
-        return $this->hasSavedKeyListOption() ? parent::getCallbackSigningKeysFile() : $this->missingKeyListFile;
-    }
-
-    /**
-     * @return boolean
-     */
-    private function hasSavedKeyListOption() {
-        return isset($this->configuration['callbackSigningKeysFile'])
-            && (string) $this->configuration['callbackSigningKeysFile'] !== '';
+        return $this->isCallbackSigningKeysFileConfigured() ? parent::getCallbackSigningKeysFile() : $this->missingKeyListFile;
     }
 }
 
@@ -197,6 +189,45 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         $this->assertThrows('WebToPay_Exception_Configuration', function () use ($validator, $callback) {
             $validator->validateAndParseData($callback);
         });
+    }
+
+    public function testPartialSandboxRoutesKeepTheOtherDefaults() {
+        $factory = $this->createFactory(array(), array(
+            'routes' => array('sandbox' => array('payment' => 'https://example.com/pay/')),
+        ));
+        $this->assertSame(self::PUBLIC_KEY_URL, $factory->getUrlBuilder()->buildForPublicKey());
+        $sandbox = $factory->useSandbox(true)->getUrlBuilder();
+        $this->assertSame('https://sandbox.paysera.com/download/public.key', $sandbox->buildForPublicKey());
+        $this->assertSame('https://example.com/pay/', $sandbox->getPaymentUrl());
+    }
+
+    public function testSwitchingEnvironmentsSelectsTheMatchingFile() {
+        list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
+        $factory = $this->createFactory(array(), array(
+            'callbackSigningKeysFile' => $this->createTemporaryFile($this->createKeyList('live', $publicKey)),
+            'sandboxCallbackSigningKeysFile' => $this->createTemporaryFile($this->createKeyList('sandbox', $publicKey)),
+        ));
+        foreach (array('live', 'sandbox', 'live') as $id) {
+            $validator = $factory->useSandbox($id === 'sandbox')->getCallbackValidator();
+            $result = $validator->validateAndParseData($this->createSs4Callback($privateKey, $id));
+            $this->assertSame('123', $result['projectid']);
+        }
+        $this->assertSame(array(), $factory->client->requestedUris);
+    }
+
+    public function testSandboxCannotReuseTheProductionFile() {
+        list(, $publicKey) = $this->createRsaKeyPair(3072);
+        $file = $this->createTemporaryFile($this->createKeyList('live', $publicKey));
+        foreach (array('', $file) as $sandboxFile) {
+            $factory = $this->createFactory(array(), array(
+                'callbackSigningKeysFile' => $file,
+                'sandboxCallbackSigningKeysFile' => $sandboxFile,
+            ));
+            $this->assertThrows('WebToPay_Exception_Configuration', function () use ($factory) {
+                $factory->useSandbox(true)->getCallbackValidator();
+            });
+            $this->assertSame(array(), $factory->client->requestedUris);
+        }
     }
 
     public function testSavedKeyListMustBeALocalPath() {
