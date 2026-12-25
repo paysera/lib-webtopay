@@ -46,7 +46,7 @@ class WebToPay_CallbackValidatorTest extends TestCase
     {
         foreach (['data', 'ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'] as $field) {
             yield $field . ' array' => [[$field => ['x']] + ['data' => 'x'], $field];
-            yield $field . ' null' => [[$field => null] + ['data' => 'x'], $field];
+            yield $field . ' integer' => [[$field => 1] + ['data' => 'x'], $field];
         }
     }
 
@@ -60,6 +60,24 @@ class WebToPay_CallbackValidatorTest extends TestCase
         $this->expectException(WebToPay_Exception_Callback::class);
         $this->expectExceptionMessage('Invalid callback field: ' . $field);
         $this->validator->validateAndParseData($request);
+    }
+
+    public function testNullDataIsMissing(): void
+    {
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionMessage('"data" parameter not found');
+        $this->validator->validateAndParseData(['data' => null]);
+    }
+
+    public function testNullSignaturesLeaveEncryptedDataUnsigned(): void
+    {
+        $this->signer->expects($this->never())->method('checkSign');
+        $this->util->method('decodeSafeUrlBase64')->willReturn('ciphertext');
+        $this->util->expects($this->once())->method('decryptGCM')->willReturn('projectid=123');
+        $this->util->method('parseHttpQuery')->willReturn(['projectid' => '123']);
+        $fields = array_fill_keys(['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'], null);
+        $data = $this->validator->validateAndParseData(['data' => 'encoded'] + $fields);
+        $this->assertSame('123', $data['projectid']);
     }
 
     public function testStaticMethodChecksDataBeforeBuildingValidator(): void

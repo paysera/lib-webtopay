@@ -51,12 +51,21 @@ For a signed callback the library checks only `ss4` against the key identified b
 ### Switch a project to ss4
 
 1. **Prepare every integration that shares the project ID.** Stage an ss4 handler for every shop, worker, and refund endpoint before changing the setting or sending any live 4.0 request. Use the 4.0.0 line, the 1.10.0 line for the older API, or a compatible custom handler. Check the release is available before installing it.
-2. **Test Checkout Classic on production.** Enable *Allow test payments* in the project. Use the normal payment page redirect with `test=1` and send the callback to the prepared handler. Keep `useSandbox` off. Test requests do not set the automatic mark.
+2. **Test Checkout Classic on production.** Check whether *Allow test payments* is already enabled. Turn it on if needed. Use the normal payment page redirect with `test=1` and send the callback to the prepared handler. Keep `useSandbox` off. Test requests do not set the automatic mark.
    - For signed callbacks, check that `data`, `ss4`, and `ss4_kid` arrive, that the ID appears in the production key list, and that `validateAndParseData()` succeeds. For encrypted callbacks, verify decryption instead.
    - Match the order ID, amount, currency, and test flag against your records. Accept `test=1` only for an order created as a test. Never fulfil a live order from a test callback, even with status 1.
+   - After testing, restore the previous *Allow test payments* setting. If you enabled it for this test, turn it off.
 3. **Save *Used documentation version* as 4.0** in the Paysera project settings. If the option is unavailable, postpone the switch. This setting covers earlier payments, repeat requests, refunds, and retries that could otherwise lack `ss4`.
-4. **Immediately activate all prepared handlers.** A handler may refuse callbacks between steps 3 and 4. Keep the gap shorter than the remaining retry window. Paysera normally retries payment and refund callbacks 15 minutes, 1 hour, 3 hours, and 1 day after creation. An older callback may already be on its last attempt.
-5. **Verify delivery** on every integration as in step 2. For live orders, omit `test` or set it to `0`. Confirm payment only from a validated server callback with status 1. Signed return data at `accepturl` follows the same signature rules, but the buyer may never return and Paysera does not retry the redirect. Check *Received payments* in Paysera and repeat any refused callbacks. Make processing safe to repeat and return HTTP 200 with the body `OK` after processing.
+4. **Immediately activate all prepared handlers.** SMS callbacks and other callbacks without a request version can use the project version and lose legacy signatures as soon as you save the setting. Older handlers may refuse callbacks during the gap. Keep the gap shorter than the remaining retry window. Paysera normally retries payment and refund callbacks 15 minutes, 1 hour, 3 hours, and 1 day after creation. An older callback may already be on its last attempt.
+5. **Verify delivery** on every integration. For live orders, omit `test` or set it to `0`. Confirm payment only from a validated server callback with status 1. Signed return data at `accepturl` follows the same signature rules, but the buyer may never return and Paysera does not retry the redirect. Check for missed notifications as described below.
+
+### Recover missed notifications
+
+- **Payment confirmation (status 1).** Repeat the confirmation from *Received payments*. Process each payment only once.
+- **Refund (status 5).** Verify the signature or decrypt the callback as for a payment. Record each refund separately using the `refund_*` fields. If a refund notification is missing, reconcile the refund against Paysera's records. Repeating a payment sends status 1 and cannot recover a refund.
+- **SMS.** Use the separate repeat action in the SMS list.
+
+Make processing safe to repeat and return HTTP 200 with the body `OK` after processing.
 
 ### What changes on a shared project
 
@@ -64,7 +73,7 @@ Both releases send payment requests with protocol version 4.0.0. A live, signed 
 
 While Paysera still sends legacy signatures, signed callbacks for requests from 1.6 include `ss1` and `ss2`, plus `ss3` from 1.9. Paysera can stop sending them for 4.0 callbacks on marked projects. A mark alone does not remove them from another shop's explicit 1.6 request. A separate rollout can remove them for the whole project, including older requests. Migrate before the planned legacy cutoff on 30 June 2027.
 
-**Rollback.** Keep an ss4-capable handler if you revert the rest of the shop. Once Paysera stops sending legacy signatures, 3.x and 1.8.1 cannot verify signed callbacks. Lowering the setting alone does not restore them. Paysera support can disable automatic marking, but that does not undo a 4.0 request or a wider rollout. Restore a working ss4 handler, verify delivery and repeat refused callbacks in *Received payments*.
+**Rollback.** Keep an ss4-capable handler if you revert the rest of the shop. Once Paysera stops sending legacy signatures, 3.x and 1.8.1 cannot verify signed callbacks. Lowering the setting alone does not restore them. Paysera support can disable automatic marking, but that does not undo a 4.0 request or a wider rollout. Restore a working ss4 handler, verify delivery, and [recover missed notifications](#recover-missed-notifications) by type.
 
 ### Keys and errors
 

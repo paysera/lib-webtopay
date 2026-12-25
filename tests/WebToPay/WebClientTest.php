@@ -56,7 +56,7 @@ class WebToPay_WebClientTest extends TestCase
     {
         $this->webClientMock->expects($this->once())
             ->method('openSocket')
-            ->with($hostPrefix . $host, $port)
+            ->with($hostPrefix . $host, $port, $this->anything(), $this->anything(), 30.0)
             ->willReturn('socket');
 
         $this->webClientMock->expects($this->once())
@@ -136,6 +136,19 @@ class WebToPay_WebClientTest extends TestCase
         }
     }
 
+    public function testGetDoesNotUseTheKeyDeadline(): void
+    {
+        [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        fwrite($peer, "HTTP/1.1 200 OK\r\n\r\nCONTENT");
+        stream_socket_shutdown($peer, STREAM_SHUT_WR);
+        try {
+            $client = $this->clientWithSocket($socket, 60000);
+            $this->assertSame('CONTENT', $client->get('https://example.com/content'));
+        } finally {
+            fclose($peer);
+        }
+    }
+
     public function testRequestDeadlineIncludesConnectTime(): void
     {
         [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
@@ -146,7 +159,7 @@ class WebToPay_WebClientTest extends TestCase
         $this->expectExceptionCode(WebToPayException::E_SERVICE);
         $this->expectExceptionMessage('timed out');
         try {
-            $this->clientWithSocket($socket, 60000)->get('https://example.com/content');
+            $this->clientWithSocket($socket, 60000)->getKeyMaterial('https://example.com/keys');
         } finally {
             fclose($peer);
         }
@@ -172,7 +185,7 @@ class WebToPay_WebClientTest extends TestCase
     private function clientWithSocket($socket, int $connectDelay = 0): WebToPay_WebClient
     {
         return new class ($socket, $connectDelay) extends WebToPay_WebClient {
-            protected const REQUEST_TIMEOUT = 0.05;
+            protected const KEY_DOWNLOAD_TIMEOUT = 0.05;
 
             private $socket;
 

@@ -79,7 +79,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     public function checkSign(array $request): bool
     {
         foreach (['data', 'ss4', 'ss4_kid'] as $field) {
-            if (!array_key_exists($field, $request)) {
+            if (!isset($request[$field])) {
                 $message = 'Missing callback field: ' . $field;
                 if ($field === 'ss4') {
                     $message .= '. Read Callback signatures in the README before changing Used documentation version to 4.0.';

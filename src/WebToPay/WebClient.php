@@ -7,9 +7,13 @@ declare(strict_types=1);
  */
 class WebToPay_WebClient
 {
-    protected const REQUEST_TIMEOUT = 10;
+    protected const REQUEST_TIMEOUT = 60;
 
-    private const CONNECT_TIMEOUT = 5.0;
+    private const CONNECT_TIMEOUT = 30.0;
+
+    protected const KEY_DOWNLOAD_TIMEOUT = 10;
+
+    private const KEY_CONNECT_TIMEOUT = 5.0;
 
     private ?float $requestDeadline = null;
 
@@ -25,7 +29,7 @@ class WebToPay_WebClient
      */
     public function get(string $uri, array $queryData = []): string
     {
-        return $this->request($uri, $queryData, WebToPayException::E_INVALID)['content'];
+        return $this->request($uri, $queryData, false)['content'];
     }
 
     /**
@@ -41,7 +45,7 @@ class WebToPay_WebClient
             );
         }
 
-        $response = $this->request($uri, [], WebToPayException::E_SERVICE);
+        $response = $this->request($uri, [], true);
         if (preg_match('#^HTTP/\d+(?:\.\d+)? +200\b#', $response['header']) !== 1) {
             throw new WebToPayException(
                 sprintf('%s did not answer HTTP 200: %s', $uri, strtok($response['header'], "\r\n")),
@@ -58,7 +62,7 @@ class WebToPay_WebClient
      * @return array{header: string, content: string}
      * @throws WebToPayException
      */
-    private function request(string $uri, array $queryData, int $errorCode): array
+    private function request(string $uri, array $queryData, bool $keyDownload): array
     {
         if (count($queryData) > 0) {
             $uri .= strpos($uri, '?') === false ? '?' : '&';
@@ -70,8 +74,10 @@ class WebToPay_WebClient
         $port = $url['port'] ?? ($secure ? 443 : 80);
         $authority = $host . (isset($url['port']) ? ':' . $port : '');
 
-        $deadline = hrtime(true) / 1e9 + static::REQUEST_TIMEOUT;
-        $fp = $this->openSocket(($secure ? 'ssl://' : '') . $host, $port, $errno, $errstr, self::CONNECT_TIMEOUT);
+        $errorCode = $keyDownload ? WebToPayException::E_SERVICE : WebToPayException::E_INVALID;
+        $deadline = hrtime(true) / 1e9 + ($keyDownload ? static::KEY_DOWNLOAD_TIMEOUT : static::REQUEST_TIMEOUT);
+        $connectTimeout = $keyDownload ? self::KEY_CONNECT_TIMEOUT : self::CONNECT_TIMEOUT;
+        $fp = $this->openSocket(($secure ? 'ssl://' : '') . $host, $port, $errno, $errstr, $connectTimeout);
         if (!$fp) {
             throw new WebToPayException(sprintf('Cannot connect to %s', $uri), $errorCode);
         }

@@ -33,6 +33,7 @@ class StaticMethods_FactoryCase extends AbstractTestCase
         $data = $util->encodeSafeUrlBase64('projectid=123&orderid=42&status=1');
         openssl_sign($data, $signature, $key, OPENSSL_ALGO_SHA256);
         $callback = ['data' => $data, 'ss4' => $util->encodeSafeUrlBase64($signature)];
+        $callback += ['ss1' => null, 'ss2' => null, 'ss3' => null];
         foreach ([false, false, true, false] as $index => $sandbox) {
             $validator = $factory->useSandbox($sandbox)->getCallbackValidator();
             $fields = $validator->validateAndParseData($callback + ['ss4_kid' => (string) ($index + 1)]);

@@ -43,11 +43,11 @@ class WebToPay_CallbackValidator
      */
     public static function validateRequestFields(array $requestData): void
     {
-        if (!array_key_exists('data', $requestData)) {
+        if (!isset($requestData['data'])) {
             throw new WebToPay_Exception_Callback('"data" parameter not found');
         }
         foreach (['data', ...self::SIGNATURE_FIELDS] as $field) {
-            if (array_key_exists($field, $requestData) && !is_string($requestData[$field])) {
+            if (isset($requestData[$field]) && !is_string($requestData[$field])) {
                 throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
             }
         }
@@ -64,7 +64,7 @@ class WebToPay_CallbackValidator
         self::validateRequestFields($requestData);
         $data = $requestData['data'];
 
-        if (array_intersect(self::SIGNATURE_FIELDS, array_keys($requestData))) {
+        if ($this->hasSignatureField($requestData)) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback(
                     sprintf(
@@ -115,6 +115,20 @@ class WebToPay_CallbackValidator
         }
 
         return $request;
+    }
+
+    /**
+     * @param array<string, mixed> $requestData
+     */
+    private function hasSignatureField(array $requestData): bool
+    {
+        foreach (self::SIGNATURE_FIELDS as $field) {
+            if (isset($requestData[$field])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

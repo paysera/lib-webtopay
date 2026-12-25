@@ -1071,7 +1071,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     public function checkSign(array $request): bool
     {
         foreach (['data', 'ss4', 'ss4_kid'] as $field) {
-            if (!array_key_exists($field, $request)) {
+            if (!isset($request[$field])) {
                 $message = 'Missing callback field: ' . $field;
                 if ($field === 'ss4') {
                     $message .= '. Read Callback signatures in the README before changing Used documentation version to 4.0.';
@@ -1193,11 +1193,11 @@ class WebToPay_CallbackValidator
      */
     public static function validateRequestFields(array $requestData): void
     {
-        if (!array_key_exists('data', $requestData)) {
+        if (!isset($requestData['data'])) {
             throw new WebToPay_Exception_Callback('"data" parameter not found');
         }
         foreach (['data', ...self::SIGNATURE_FIELDS] as $field) {
-            if (array_key_exists($field, $requestData) && !is_string($requestData[$field])) {
+            if (isset($requestData[$field]) && !is_string($requestData[$field])) {
                 throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
             }
         }
@@ -1214,7 +1214,7 @@ class WebToPay_CallbackValidator
         self::validateRequestFields($requestData);
         $data = $requestData['data'];
 
-        if (array_intersect(self::SIGNATURE_FIELDS, array_keys($requestData))) {
+        if ($this->hasSignatureField($requestData)) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback(
                     sprintf(
@@ -1265,6 +1265,20 @@ class WebToPay_CallbackValidator
         }
 
         return $request;
+    }
+
+    /**
+     * @param array<string, mixed> $requestData
+     */
+    private function hasSignatureField(array $requestData): bool
+    {
+        foreach (self::SIGNATURE_FIELDS as $field) {
+            if (isset($requestData[$field])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2797,9 +2811,13 @@ class WebToPay_UrlBuilder
  */
 class WebToPay_WebClient
 {
-    protected const REQUEST_TIMEOUT = 10;
+    protected const REQUEST_TIMEOUT = 60;
 
-    private const CONNECT_TIMEOUT = 5.0;
+    private const CONNECT_TIMEOUT = 30.0;
+
+    protected const KEY_DOWNLOAD_TIMEOUT = 10;
+
+    private const KEY_CONNECT_TIMEOUT = 5.0;
 
     private ?float $requestDeadline = null;
 
@@ -2815,7 +2833,7 @@ class WebToPay_WebClient
      */
     public function get(string $uri, array $queryData = []): string
     {
-        return $this->request($uri, $queryData, WebToPayException::E_INVALID)['content'];
+        return $this->request($uri, $queryData, false)['content'];
     }
 
     /**
@@ -2831,7 +2849,7 @@ class WebToPay_WebClient
             );
         }
 
-        $response = $this->request($uri, [], WebToPayException::E_SERVICE);
+        $response = $this->request($uri, [], true);
         if (preg_match('#^HTTP/\d+(?:\.\d+)? +200\b#', $response['header']) !== 1) {
             throw new WebToPayException(
                 sprintf('%s did not answer HTTP 200: %s', $uri, strtok($response['header'], "\r\n")),
@@ -2848,7 +2866,7 @@ class WebToPay_WebClient
      * @return array{header: string, content: string}
      * @throws WebToPayException
      */
-    private function request(string $uri, array $queryData, int $errorCode): array
+    private function request(string $uri, array $queryData, bool $keyDownload): array
     {
         if (count($queryData) > 0) {
             $uri .= strpos($uri, '?') === false ? '?' : '&';
@@ -2860,8 +2878,10 @@ class WebToPay_WebClient
         $port = $url['port'] ?? ($secure ? 443 : 80);
         $authority = $host . (isset($url['port']) ? ':' . $port : '');
 
-        $deadline = hrtime(true) / 1e9 + static::REQUEST_TIMEOUT;
-        $fp = $this->openSocket(($secure ? 'ssl://' : '') . $host, $port, $errno, $errstr, self::CONNECT_TIMEOUT);
+        $errorCode = $keyDownload ? WebToPayException::E_SERVICE : WebToPayException::E_INVALID;
+        $deadline = hrtime(true) / 1e9 + ($keyDownload ? static::KEY_DOWNLOAD_TIMEOUT : static::REQUEST_TIMEOUT);
+        $connectTimeout = $keyDownload ? self::KEY_CONNECT_TIMEOUT : self::CONNECT_TIMEOUT;
+        $fp = $this->openSocket(($secure ? 'ssl://' : '') . $host, $port, $errno, $errstr, $connectTimeout);
         if (!$fp) {
             throw new WebToPayException(sprintf('Cannot connect to %s', $uri), $errorCode);
         }
