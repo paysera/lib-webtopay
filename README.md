@@ -58,13 +58,13 @@ For a signed callback the library checks only `ss4` against the key identified b
    - After testing, restore the previous *Allow test payments* setting. If you enabled it for this test, turn it off.
 3. **Save *Used documentation version* as 4.0** in the Paysera project settings. If the option is unavailable, postpone the switch. This setting covers earlier payments, repeat requests, refunds, and retries that could otherwise lack `ss4`.
 4. **Immediately activate all prepared handlers.** SMS callbacks and other callbacks without a request version can use the project version and lose legacy signatures as soon as you save the setting. Older handlers may refuse callbacks during the gap. Keep the gap shorter than the remaining retry window. Paysera normally retries payment and refund callbacks 15 minutes, 1 hour, 3 hours, and 1 day after creation. An older callback may already be on its last attempt.
-5. **Verify delivery** on every integration. For live orders, omit `test` or set it to `0`. Confirm payment only from a validated server callback with status 1. Signed return data at `accepturl` follows the same signature rules, but the buyer may never return and Paysera does not retry the redirect. If return data fails validation, show "Your payment is being processed" and wait for the server callback.
+5. **Verify delivery** on every integration. For live orders, omit `test` or set it to `0`. Confirm a Checkout payment only from a validated server callback with status 1. Signed return data at `accepturl` follows the same signature rules, but the buyer may never return and Paysera does not retry the redirect. If return data fails validation, show "Your payment is being processed" and wait for the server callback.
 
 ### Recover missed notifications
 
-- **Payment confirmation (status 1).** Request a repeat from *Received payments*. Check the returned status. A payment report can have status 4. Only status 1 confirms payment. Process each payment once.
+- **Checkout payment confirmation (status 1).** Check Paysera records for full or partial refunds before requesting a repeat in *Received payments*. A repeat can still report status 1 after a refund. Never fulfil an order on a late status 1 alone. Reconcile all refunds first and process each payment only once. A payment report with status 4 does not confirm payment.
 - **Refund (status 5).** Verify the signature or decrypt the callback as for a payment. Record each refund separately using the `refund_*` fields. If a refund notification is missing, reconcile the refund against Paysera's records. Repeating a payment cannot recover a refund notification.
-- **SMS.** Reconcile missed messages against the SMS list.
+- **SMS.** Validate the SMS callback and match its `id` against your records. SMS callbacks have no payment `status`. Reconcile missed messages against Paysera records separately from *Received payments*.
 
 Make processing safe to repeat and return HTTP 200 with the body `OK` after processing.
 
@@ -82,7 +82,7 @@ Use the [production key list](https://www.paysera.com/download/callback-signing-
 
 Call `getCallbackValidator()` for each callback. Each call reads the list again. A validator you keep between calls still has its original keys. An empty or unusable list stops validation, even for an encrypted callback. A malformed or duplicate key cannot be used, but other valid key IDs still work. There is no fallback to `public.key`.
 
-Catch `WebToPayException`. If validation or processing fails, do not return `OK`. Log the error class and code privately. Keep passwords, callback data, signatures, and stack traces out of logs and public responses.
+Catch `WebToPayException`. If validation or processing fails, do not return `OK`. Log the error class and code privately. Keep passwords, callback data, signatures, full exception text, and stack traces out of logs and public responses.
 
 - Alert on `E_SERVICE`. Check the key service and retry when it recovers.
 - Repeated `E_UNKNOWN_KEY_ID` errors can mean the list is stale. Check the published list for the correct environment. Never trust a key supplied by a caller.
