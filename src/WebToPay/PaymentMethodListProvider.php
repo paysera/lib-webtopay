@@ -13,8 +13,6 @@ class WebToPay_PaymentMethodListProvider
     protected WebToPay_WebClient $webClient;
 
     /**
-     * Holds constructed method lists by currency
-     *
      * @var WebToPay_PaymentMethodList[]
      */
     protected array $methodListCache = [];
@@ -44,28 +42,25 @@ class WebToPay_PaymentMethodListProvider
     }
 
     /**
-     * Gets payment method list for specified currency
-     *
      * @throws WebToPayException
      */
     public function getPaymentMethodList(?float $amount, ?string $currency): WebToPay_PaymentMethodList
     {
-        if (!isset($this->methodListCache[$currency])) {
-            $xmlAsString = $this->webClient->get(
-                $this->urlBuilder->buildForPaymentsMethodList($this->projectId, (string) $amount, $currency)
-            );
+        $url = $this->urlBuilder->buildForPaymentsMethodList($this->projectId, (string) $amount, $currency);
+        if (!isset($this->methodListCache[$url])) {
+            $xmlAsString = $this->webClient->get($url);
             $useInternalErrors = libxml_use_internal_errors(false);
             $rootNode = simplexml_load_string($xmlAsString);
             libxml_clear_errors();
             libxml_use_internal_errors($useInternalErrors);
             if (!$rootNode) {
-                throw new WebToPayException('Unable to load XML from remote server');
+                throw new WebToPayException('Unable to load XML from remote server ' . $url, WebToPayException::E_SERVICE);
             }
             $methodList = new WebToPay_PaymentMethodList($this->projectId, $currency);
             $methodList->fromXmlNode($rootNode);
-            $this->methodListCache[$currency] = $methodList;
+            $this->methodListCache[$url] = $methodList;
         }
 
-        return $this->methodListCache[$currency];
+        return $this->methodListCache[$url];
     }
 }

@@ -106,6 +106,19 @@ class Functional_PaymentMethodListProviderTest extends TestCase
         ];
     }
 
+    public function testCacheSeparatesAmountsInTheSameCurrency(): void
+    {
+        $client = $this->createMock(WebToPay_WebClient::class);
+        $client->expects($this->exactly(2))->method('get')->willReturn(
+            file_get_contents(__DIR__ . '/data/payment-methods.xml')
+        );
+        $factory = new WebToPay_Factory(['projectId' => 123]);
+        $provider = new WebToPay_PaymentMethodListProvider(123, $client, $factory->getUrlBuilder());
+        $first = $provider->getPaymentMethodList(100, 'EUR');
+        $this->assertNotSame($first, $provider->getPaymentMethodList(200, 'EUR'));
+        $this->assertSame($first, $provider->getPaymentMethodList(100, 'EUR'));
+    }
+
     public function testExceptionExpectationDueEmptyRootNode(): void
     {
         $webClient = $this->createMock(WebToPay_WebClient::class);
@@ -121,6 +134,7 @@ class Functional_PaymentMethodListProviderTest extends TestCase
 
         $this->expectException(WebToPayException::class);
         $this->expectExceptionMessage('Unable to load XML from remote server');
+        $this->expectExceptionCode(WebToPayException::E_SERVICE);
         $paymentMethodListProvider->getPaymentMethodList(0, 'EUR');
     }
 }

@@ -7,6 +7,8 @@ declare(strict_types=1);
  */
 class WebToPay_CallbackValidator
 {
+    private const SIGNATURE_FIELDS = ['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'];
+
     protected WebToPay_Sign_SignCheckerInterface $signer;
 
     protected WebToPay_Util $util;
@@ -36,30 +38,33 @@ class WebToPay_CallbackValidator
     }
 
     /**
-     * Parses callback parameters from query parameters and checks if sign is correct.
-     * Request has parameter "data", which is signed and holds all callback parameters
-     *
-     * @param array<string, string> $requestData
-     *
-     * @return array<string, string> Parsed callback parameters
-     *
+     * @param array<string, mixed> $requestData
+     * @throws WebToPay_Exception_Callback
+     */
+    public static function validateRequestFields(array $requestData): void
+    {
+        if (!array_key_exists('data', $requestData)) {
+            throw new WebToPay_Exception_Callback('"data" parameter not found');
+        }
+        foreach (['data', ...self::SIGNATURE_FIELDS] as $field) {
+            if (array_key_exists($field, $requestData) && !is_string($requestData[$field])) {
+                throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $requestData
+     * @return array<string, string>
      * @throws WebToPayException
      * @throws WebToPay_Exception_Callback
      */
     public function validateAndParseData(array $requestData): array
     {
-        if (!isset($requestData['data'])) {
-            throw new WebToPay_Exception_Callback('"data" parameter not found');
-        }
-
+        self::validateRequestFields($requestData);
         $data = $requestData['data'];
 
-        if (
-            isset($requestData['ss1'])
-            || isset($requestData['ss2'])
-            || isset($requestData['ss3'])
-            || isset($requestData['ss4'])
-        ) {
+        if (array_intersect(self::SIGNATURE_FIELDS, array_keys($requestData))) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback(
                     sprintf(

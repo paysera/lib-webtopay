@@ -10,51 +10,39 @@ class StaticMethods_FactoryCase extends AbstractTestCase
 {
     private const KEY_LIST_URL = 'https://www.paysera.com/download/callback-signing-keys.json';
 
-    private const PUBLIC_KEY_URL = 'https://www.paysera.com/download/public.key';
+    private const SANDBOX_KEY_LIST_URL = 'https://sandbox.paysera.com/download/callback-signing-keys.json';
 
-    /**
-     * @dataProvider getCallbackValidatorSignerDataProvider
-     *
-     * @param array<string, string> $responsesByUrl
-     */
-    public function testGetCallbackValidatorSigner(array $responsesByUrl, string $expectedSignerClass)
+    public function testEachValidatorLoadsTheCurrentKeyListForItsEnvironment(): void
     {
         $this->mockOpenSslAvailability(true);
-        $factory = $this->createFactoryWithResponses($responsesByUrl);
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 3072]);
+        $publicKey = openssl_pkey_get_details($key)['key'];
+        $client = $this->createMock(WebToPay_WebClient::class);
+        $urls = [];
+        $client->method('getKeyMaterial')->willReturnCallback(
+            static function (string $url) use (&$urls, $publicKey): string {
+                $urls[] = $url;
 
-        $validator = $factory->getCallbackValidator();
-
-        $reflectionProperty = (new ReflectionClass($validator))->getProperty('signer');
-        $reflectionProperty->setAccessible(true);
-        $this->assertSame(
-            [$expectedSignerClass, $validator],
-            [get_class($reflectionProperty->getValue($validator)), $factory->getCallbackValidator()]
+                return json_encode([
+                    'keys' => [['kid' => (string) count($urls), 'alg' => 'RS256', 'public_key' => $publicKey]],
+                ]);
+            }
         );
-    }
-
-    public function getCallbackValidatorSignerDataProvider(): array
-    {
-        $strongKey = openssl_pkey_get_details(
-            openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 3072])
-        )['key'];
-
-        return [
-            'An empty key list keeps the legacy checker' => [
-                'responsesByUrl' => [
-                    self::KEY_LIST_URL => '{"keys":[]}',
-                    self::PUBLIC_KEY_URL => $strongKey,
-                ],
-                'expectedSignerClass' => WebToPay_Sign_SSOpenSslSignChecker::class,
-            ],
-            'A published key makes ss4 the only signature checked' => [
-                'responsesByUrl' => [
-                    self::KEY_LIST_URL => json_encode(
-                        ['keys' => [['kid' => '2026-12', 'alg' => 'RS256', 'public_key' => $strongKey]]]
-                    ),
-                ],
-                'expectedSignerClass' => WebToPay_Sign_SS4SignChecker::class,
-            ],
-        ];
+        $factory = $this->createFactoryWithClient($client);
+        $util = new WebToPay_Util();
+        $data = $util->encodeSafeUrlBase64('projectid=123&orderid=42&status=1');
+        openssl_sign($data, $signature, $key, OPENSSL_ALGO_SHA256);
+        $callback = ['data' => $data, 'ss4' => $util->encodeSafeUrlBase64($signature)];
+        foreach ([false, false, true, false] as $index => $sandbox) {
+            $validator = $factory->useSandbox($sandbox)->getCallbackValidator();
+            $fields = $validator->validateAndParseData($callback + ['ss4_kid' => (string) ($index + 1)]);
+            $this->assertSame('42', $fields['orderid']);
+            $this->assertSame('1', $fields['status']);
+        }
+        $this->assertSame(
+            [self::KEY_LIST_URL, self::KEY_LIST_URL, self::SANDBOX_KEY_LIST_URL, self::KEY_LIST_URL],
+            $urls
+        );
     }
 
     /**
@@ -69,9 +57,16 @@ class StaticMethods_FactoryCase extends AbstractTestCase
         string $expectedMessage
     ) {
         $this->mockOpenSslAvailability($openSslAvailable);
-        $factory = $this->createFactoryWithResponses($responsesByUrl);
+        $client = $this->createMock(WebToPay_WebClient::class);
+        $client->method('getKeyMaterial')->willReturnCallback(static function (string $url) use ($responsesByUrl) {
+            return $responsesByUrl[$url];
+        });
+        $factory = $this->createFactoryWithClient($client);
 
         $this->expectException($expectedException);
+        if ($openSslAvailable) {
+            $this->expectExceptionCode(WebToPayException::E_SERVICE);
+        }
         $this->expectExceptionMessage($expectedMessage);
         $factory->getCallbackValidator();
     }
@@ -103,85 +98,23 @@ class StaticMethods_FactoryCase extends AbstractTestCase
                 'expectedException' => WebToPayException::class,
                 'expectedMessage' => 'Cannot read the callback signing key list',
             ],
-            'A key entry without a key id stops the check' => [
+            'An empty key list never enables legacy signatures' => [
                 'openSslAvailable' => true,
-                'responsesByUrl' => [self::KEY_LIST_URL => '{"keys":[{"alg":"RS256","public_key":"k"}]}'],
+                'responsesByUrl' => [self::KEY_LIST_URL => '{"keys":[]}'],
                 'expectedException' => WebToPayException::class,
-                'expectedMessage' => 'Invalid entry in the callback signing key list',
-            ],
-            'Two entries with one key id stop the check' => [
-                'openSslAvailable' => true,
-                'responsesByUrl' => [
-                    self::KEY_LIST_URL => '{"keys":[{"kid":"a","alg":"RS256","public_key":"k"},'
-                        . '{"kid":"a","alg":"RS256","public_key":"k"}]}',
-                ],
-                'expectedException' => WebToPayException::class,
-                'expectedMessage' => 'Invalid entry in the callback signing key list',
-            ],
-            'An empty key list and no legacy key stop the check' => [
-                'openSslAvailable' => true,
-                'responsesByUrl' => [self::KEY_LIST_URL => '{"keys":[]}', self::PUBLIC_KEY_URL => ''],
-                'expectedException' => WebToPayException::class,
-                'expectedMessage' => 'Cannot download public key from WebToPay website',
-            ],
-            'An empty key list and a legacy key that is not a public key stop the check' => [
-                'openSslAvailable' => true,
-                'responsesByUrl' => [
-                    self::KEY_LIST_URL => '{"keys":[]}',
-                    self::PUBLIC_KEY_URL => '<html><body>Not found</body></html>',
-                ],
-                'expectedException' => WebToPayException::class,
-                'expectedMessage' => 'Cannot download public key from WebToPay website',
-            ],
-            'An empty key list and a legacy key that is a local file path stop the check' => [
-                'openSslAvailable' => true,
-                'responsesByUrl' => [
-                    self::KEY_LIST_URL => '{"keys":[]}',
-                    self::PUBLIC_KEY_URL => 'file://' . $this->createPublicKeyFile(),
-                ],
-                'expectedException' => WebToPayException::class,
-                'expectedMessage' => 'Cannot download public key from WebToPay website',
+                'expectedMessage' => 'No usable key in the callback signing key list',
             ],
         ];
     }
 
-    /**
-     * @dataProvider getKeyDownloadsDataProvider
-     */
-    public function testGetCallbackValidatorStopsWhenAKeyDownloadIsRefused(string $refusedUrl)
+    public function testGetCallbackValidatorStopsWhenAKeyDownloadIsRefused(): void
     {
         $this->mockOpenSslAvailability(true);
-        $refusal = new WebToPayException($refusedUrl . ' did not answer HTTP 200: HTTP/1.1 404 Not Found');
-        $factory = $this->createFactoryWithResponses(
-            [self::KEY_LIST_URL => '{"keys":[]}', self::PUBLIC_KEY_URL => $this->createPublicKey()],
-            [$refusedUrl => $refusal]
-        );
-
+        $refusal = new WebToPayException('Key service unavailable', WebToPayException::E_SERVICE);
+        $client = $this->createMock(WebToPay_WebClient::class);
+        $client->expects($this->once())->method('getKeyMaterial')->with(self::KEY_LIST_URL)->willThrowException($refusal);
         $this->expectExceptionObject($refusal);
-        $factory->getCallbackValidator();
-    }
-
-    public function getKeyDownloadsDataProvider(): array
-    {
-        return [
-            'The key list' => [self::KEY_LIST_URL],
-            'The legacy public key' => [self::PUBLIC_KEY_URL],
-        ];
-    }
-
-    private function createPublicKey(): string
-    {
-        return openssl_pkey_get_details(
-            openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048])
-        )['key'];
-    }
-
-    private function createPublicKeyFile(): string
-    {
-        $keyFile = (string) tempnam(sys_get_temp_dir(), 'webtopay-key');
-        file_put_contents($keyFile, $this->createPublicKey());
-
-        return $keyFile;
+        $this->createFactoryWithClient($client)->getCallbackValidator();
     }
 
     private function mockOpenSslAvailability(bool $available): void
@@ -192,24 +125,8 @@ class StaticMethods_FactoryCase extends AbstractTestCase
             ->andReturn($available);
     }
 
-    /**
-     * @param array<string, string> $responsesByUrl
-     * @param array<string, WebToPayException> $refusalsByUrl
-     */
-    private function createFactoryWithResponses(array $responsesByUrl, array $refusalsByUrl = []): WebToPay_Factory
+    private function createFactoryWithClient(WebToPay_WebClient $webClientMock): WebToPay_Factory
     {
-        $webClientMock = $this->createMock(WebToPay_WebClient::class);
-        $webClientMock->expects($this->never())->method('get');
-        $webClientMock
-            ->method('getKeyMaterial')
-            ->willReturnCallback(static function (string $url) use ($responsesByUrl, $refusalsByUrl): string {
-                if (isset($refusalsByUrl[$url])) {
-                    throw $refusalsByUrl[$url];
-                }
-
-                return $responsesByUrl[$url];
-            });
-
         $factoryMock = $this->getMockBuilder(WebToPay_Factory::class)
             ->setConstructorArgs([['projectId' => 123, 'password' => 'abc']])
             ->onlyMethods(['getWebClient'])

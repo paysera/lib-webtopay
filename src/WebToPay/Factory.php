@@ -44,11 +44,7 @@ class WebToPay_Factory
 
     protected ?WebToPay_WebClient $webClient = null;
 
-    protected ?WebToPay_CallbackValidator $callbackValidator = null;
-
     protected ?WebToPay_RequestBuilder $requestBuilder = null;
-
-    protected ?WebToPay_Sign_SignCheckerInterface $signer = null;
 
     protected ?WebToPay_SmsAnswerSender $smsAnswerSender = null;
 
@@ -76,44 +72,37 @@ class WebToPay_Factory
         );
     }
 
-    /**
-     * If passed true the factory will use sandbox when constructing URLs
-     */
     public function useSandbox(bool $enableSandbox): self
     {
-        if ($enableSandbox) {
-            $this->environment = WebToPay_Config::SANDBOX;
-        } else {
-            $this->environment = WebToPay_Config::PRODUCTION;
+        $environment = $enableSandbox ? WebToPay_Config::SANDBOX : WebToPay_Config::PRODUCTION;
+        if ($this->environment !== $environment) {
+            $this->configuration->switchEnvironment($environment);
+            $this->environment = $environment;
+            $this->urlBuilder = null;
+            $this->requestBuilder = null;
+            $this->smsAnswerSender = null;
+            $this->paymentMethodListProvider = null;
         }
-
-        $this->configuration->switchEnvironment($this->environment);
 
         return $this;
     }
 
     /**
-     * Creates or gets callback validator instance
-     *
      * @throws WebToPayException
      * @throws WebToPay_Exception_Configuration
      */
     public function getCallbackValidator(): WebToPay_CallbackValidator
     {
-        if ($this->callbackValidator === null) {
-            if ($this->configuration->getProjectId() === null) {
-                throw new WebToPay_Exception_Configuration('You have to provide project ID');
-            }
-
-            $this->callbackValidator = new WebToPay_CallbackValidator(
-                $this->configuration->getProjectId(),
-                $this->getSigner(),
-                $this->getUtil(),
-                $this->configuration->getPassword()
-            );
+        if ($this->configuration->getProjectId() === null) {
+            throw new WebToPay_Exception_Configuration('You have to provide project ID');
         }
 
-        return $this->callbackValidator;
+        return new WebToPay_CallbackValidator(
+            $this->configuration->getProjectId(),
+            $this->getSigner(),
+            $this->getUtil(),
+            $this->configuration->getPassword()
+        );
     }
 
     /**
@@ -143,7 +132,7 @@ class WebToPay_Factory
 
     public function getUrlBuilder(): WebToPay_UrlBuilder
     {
-        if ($this->urlBuilder === null || $this->urlBuilder->getEnvironment() !== $this->environment) {
+        if ($this->urlBuilder === null) {
             $this->urlBuilder = new WebToPay_UrlBuilder(
                 $this->configuration,
                 $this->environment
@@ -202,26 +191,14 @@ class WebToPay_Factory
      */
     protected function getSigner(): WebToPay_Sign_SignCheckerInterface
     {
-        if ($this->signer === null) {
-            if (!WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
-                throw new WebToPay_Exception_Configuration('The OpenSSL extension is required to check callback signatures');
-            }
-
-            $webClient = $this->getWebClient();
-            $this->signer = WebToPay_Sign_SS4SignChecker::createFromKeyList(
-                $webClient->getKeyMaterial($this->getUrlBuilder()->buildForCallbackSigningKeys()),
-                $this->getUtil()
-            );
-            if ($this->signer === null) {
-                $publicKey = $webClient->getKeyMaterial($this->getUrlBuilder()->buildForPublicKey());
-                if (strpos($publicKey, '-----BEGIN ') !== 0 || openssl_pkey_get_public($publicKey) === false) {
-                    throw new WebToPayException('Cannot download public key from WebToPay website');
-                }
-                $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
-            }
+        if (!WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
+            throw new WebToPay_Exception_Configuration('The OpenSSL extension is required to check callback signatures');
         }
 
-        return $this->signer;
+        return WebToPay_Sign_SS4SignChecker::createFromKeyList(
+            $this->getWebClient()->getKeyMaterial($this->getUrlBuilder()->buildForCallbackSigningKeys()),
+            $this->getUtil()
+        );
     }
 
     /**

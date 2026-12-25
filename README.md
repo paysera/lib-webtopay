@@ -9,6 +9,10 @@ More information can be found in [the documentation](https://developers.paysera.
 Installation
 ============
 
+> **Breaking changes – read before you update.** The single file and Composer 4.x require ss4 for signed callbacks.
+> Prepare every handler on the project before the first live 4.0 request. Save *Used documentation version* as 4.0 before activating the upgrade.
+> Follow [Callback signatures](#callback-signatures) first.
+
 Easiest way to use library is to include merged all-in-one file.
 It is located in base libwebtopay directory, "WebToPay.php".
 In this case you only need this one file.
@@ -27,27 +31,13 @@ Example:
 require_once('libwebtopay/src/includes.php');
 // Your code goes here
 ```
-Another way to install library is using composer:
-```
-// to install the latest version
-"composer require webtopay/libwebtopay
+To install with Composer after release, run
 
-// to install the oldest supported version (in some projects)
-"composer require webtopay/libwebtopay "^1.6"
-
-// to install version with new interface
-"composer require webtopay/libwebtopay "^2.0"
+```sh
+composer require webtopay/libwebtopay:"^4.0"
 ```
 
-And then:
-```php
-<?php
-
-use WebToPay;
-```
-
-Pay attention that the ^3.0 version has the same interface as the ^2.0 but newest one is brought up to 
-PHP 7.4 standards  and code style like `strict_types`, type hints etc
+Version 4.0.0 requires PHP 7.4 or later with OpenSSL and JSON. For the older API on PHP 5.4.8 or later, use the 1.10.0 line when available.
 
 Testing
 =======
@@ -57,28 +47,45 @@ Testing
 Callback signatures
 -------------------
 
-From version 4.0.0 the library checks the `ss4` signature of a callback once Paysera publishes a key at
-https://www.paysera.com/download/callback-signing-keys.json (sandbox: https://sandbox.paysera.com/download/callback-signing-keys.json).
-Then a callback without a valid `ss4` is refused, and `ss1`, `ss2` and `ss3` are not checked.
+For a signed callback the library checks only `ss4` against the key identified by `ss4_kid`. It refuses a signed callback without a valid `ss4`. Encrypted callbacks carry no signature fields and depend on the project password alone. Keep it secret. Paysera encrypts callbacks only if the project uses encryption.
 
-Prepare every callback handler on a shared project to accept `ss4` before activating the switch.
-Then activate the prepared 4.0.0 library or custom `ss4` handler upgrades together with setting *Used documentation version* to 4.0 in your Paysera project settings. This setting is required.
-With this setting, Paysera adds `ss4` to every signed callback of the project, including callbacks for payments made before the upgrade and for refunds.
-Once Paysera publishes a key, a callback without `ss4` is refused.
-Paysera retries a refused callback 1 hour, 3 hours and 1 day after the callback was created.
-A callback that is still refused after its last retry stays refused until you repeat it from the list of received payments in Paysera.
+### Switch a project to ss4
 
-Until 2027-06-30, Paysera still sends `ss1` and `ss2`, and `ss3` for requests from version 1.9 or later, beside `ss4` for callbacks that have not switched to strong callbacks.
-Once the project is marked for strong callbacks, Paysera may omit those legacy signatures immediately, including for SMS callbacks and callbacks whose request has no version.
-Do not activate the switch while any handler on the project still depends on a legacy signature.
-A rollback to 3.x can break callbacks after that switch because 3.x checks `ss2` or `ss3` and ignores `ss4`.
+1. **Prepare every integration that shares the project ID.** Stage an ss4 handler for every shop, worker, and refund endpoint before changing the setting or sending any live 4.0 request. Use the 4.0.0 line, the 1.10.0 line for the older API, or a compatible custom handler. Check the release is available before installing it.
+2. **Test in the sandbox.** If your project uses encryption, verify decryption instead of looking for signatures. Otherwise, verify that a signed payment callback contains `data`, `ss4`, and `ss4_kid`, that the ID appears in the sandbox list, and that `validateAndParseData()` succeeds. Check the order, amount, currency, test flag, and status. Confirm payments only from a validated server callback. Signed return data at `accepturl` follows the same signature rules, but a browser return can be missing and Paysera does not retry it.
+3. **Save *Used documentation version* as 4.0** in the Paysera project settings. If the option is unavailable, postpone the switch. This setting covers earlier payments, repeat requests, refunds, and retries that could otherwise lack `ss4`.
+4. **Immediately activate all prepared handlers.** Either order can leave a gap in which a handler refuses callbacks. Keep the gap shorter than the remaining retry window. Paysera normally retries payment and refund callbacks 15 minutes, 1 hour, 3 hours and 1 day after creation. An older callback may already be on its last attempt.
+5. **Verify delivery** on every integration as in step 2, using the production list for signed callbacks. Check *Received payments* in Paysera and repeat any refused callbacks. Make processing safe to repeat and return HTTP 200 with the body `OK` after processing.
 
-Paysera builds and signs a callback again at every send, a retry included, with the key it signs with at that moment.
-When Paysera changes the key, the list holds the next key before callbacks are signed with it and keeps the previous key afterwards.
-The library downloads the key list for every callback it checks, so a key change needs no update on your side.
+### What changes on a shared project
+
+Both releases send payment requests with protocol version 4.0.0. A live, signed `data` and `sign` request with version 4.0 or later can mark the whole project for ss4, even before you change the setting. Installing files alone does not set the mark. The automatic mark depends on the project's stored options and can be absent, so use the setting even if a new payment works.
+
+While Paysera still sends legacy signatures, signed callbacks for requests from 1.6 include `ss1` and `ss2`, plus `ss3` from 1.9. Paysera can stop sending them for 4.0 callbacks on marked projects. A mark alone does not remove them from another shop's explicit 1.6 request. A separate rollout can remove them for the whole project, including older requests. Migrate before the planned legacy cutoff on 30 June 2027.
+
+**Rollback.** Keep an ss4-capable handler if you revert the rest of the shop. Once Paysera stops sending legacy signatures, 3.x and 1.8.1 cannot verify signed callbacks. Lowering the setting alone does not restore them. Paysera support can disable automatic marking, but that does not undo a 4.0 request or a wider rollout. Restore a working ss4 handler, verify delivery and repeat refused callbacks in *Received payments*.
+
+### Keys and errors
+
+Use the [production key list](https://www.paysera.com/download/callback-signing-keys.json) for live payments and the [sandbox list](https://sandbox.paysera.com/download/callback-signing-keys.json) for sandbox payments. Treat them as separate trust sources. Paysera rebuilds and signs each signed callback on retry with the sender's current key. During rotation, the next public key is listed before use and the previous one stays listed during the transition.
+
+Call `getCallbackValidator()` for each callback. Each call reads the list again. A validator you keep between calls still has its original keys. An empty or unusable list stops validation, even for an encrypted callback. A malformed or duplicate key cannot be used, but other valid key IDs still work. There is no fallback to `public.key`.
+
+Catch `WebToPayException` and alert on key errors. A download failure or unusable remote list raises `E_SERVICE`. Retry after the service recovers. Log the error class and code privately. Keep passwords, callback data and signatures out of logs and public responses.
+
+### Sandbox
+
+Static calls use production by default. Select the sandbox on the factory for both the payment request and the callback. Use the corresponding sandbox credentials in both endpoints.
+
+```php
+$factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
+$factory->useSandbox(true);
+$paymentUrl = $factory->getRequestBuilder()->buildRequestUrlFromData($payment);
+```
+
+In the callback endpoint, create the same sandbox factory and call
+`$factory->getCallbackValidator()->validateAndParseData($_GET)`. If you override routes for a mock, set `callbackSigningKeys` too. Otherwise the factory uses Paysera's list for the selected environment. Key downloads require HTTPS. You can also override the list with `PRODUCTION_CALLBACK_SIGNING_KEYS` or `SANDBOX_CALLBACK_SIGNING_KEYS`.
+
+### Signature format
 
 `ss4` is the output of OpenSSL `openssl_sign` over the `data` field, in standard base64 with `+` replaced by `-`, `/` by `_` and the `=` padding kept, so a decoder must accept padding: PKCS#1 v1.5 for RS256/RS384/RS512, DER-encoded ECDSA for ES256/ES384 (not the JOSE R||S form).
-Callbacks with encrypted `data` (no signature fields) are still checked by decrypting with the project password.
-
-The key list URL can be overridden like the other routes: the `callbackSigningKeys` route or the
-`PRODUCTION_CALLBACK_SIGNING_KEYS` / `SANDBOX_CALLBACK_SIGNING_KEYS` environment variables.

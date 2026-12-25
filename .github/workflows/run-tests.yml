@@ -24,6 +24,10 @@ jobs:
       - name: Build Docker image
         run: docker build -t lib_webtopay_ci --build-arg PHP_VER=${{ matrix.php }} .
 
+      - name: Check that the single-file distribution matches src
+        if: matrix.php == '7.4' && matrix.dependency-version == 'prefer-stable'
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/var/www:ro" lib_webtopay_ci php check-bundle.php
+
       - name: Run tests in Docker container
         run: |
           docker run --rm \

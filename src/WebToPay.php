@@ -200,9 +200,7 @@ class WebToPay
     }
 
     /**
-     * Parses request (query) data and validates its signature.
-     *
-     * @param array<string, string> $query usually $_GET
+     * @param array<string, mixed> $query
      * @param int|null $projectId
      * @param string|null $password
      *
@@ -214,6 +212,7 @@ class WebToPay
      */
     public static function validateAndParseData(array $query, ?int $projectId, ?string $password): array
     {
+        WebToPay_CallbackValidator::validateRequestFields($query);
         $factory = new WebToPay_Factory(
             [
                 WebToPay_Config::PARAM_PROJECT_ID => $projectId,

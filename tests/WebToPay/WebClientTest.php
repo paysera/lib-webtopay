@@ -87,6 +87,112 @@ class WebToPay_WebClientTest extends TestCase
         $this->assertEquals('Content', $this->webClientMock->get('HTTPS://example.com/key'));
     }
 
+    public function testKeyDownloadUsesConfiguredPortAndShortConnectTimeout(): void
+    {
+        $this->webClientMock->expects($this->once())
+            ->method('openSocket')
+            ->with('ssl://example.com', 8443, $this->anything(), $this->anything(), 5.0)
+            ->willReturn('socket');
+        $this->webClientMock->expects($this->once())
+            ->method('getContentFromSocket')
+            ->with('socket', "GET /keys HTTP/1.0\r\nHost: example.com:8443\r\nConnection: Close\r\n\r\n")
+            ->willReturn("HTTP/1.1 200 OK\r\n\r\nKEY");
+
+        $this->assertSame('KEY', $this->webClientMock->getKeyMaterial('https://example.com:8443/keys'));
+    }
+
+    public function testKeyDownloadConnectionFailureIsAServiceError(): void
+    {
+        $this->webClientMock->method('openSocket')->willReturn(false);
+
+        $this->expectException(WebToPayException::class);
+        $this->expectExceptionCode(WebToPayException::E_SERVICE);
+        $this->webClientMock->getKeyMaterial('https://example.com/keys');
+    }
+
+    public function testKeyDownloadTruncatedHeadersAreAServiceError(): void
+    {
+        $this->webClientMock->method('openSocket')->willReturn('socket');
+        $this->webClientMock->method('getContentFromSocket')->willReturn("HTTP/1.1 200 OK\r\n");
+
+        $this->expectException(WebToPayException::class);
+        $this->expectExceptionCode(WebToPayException::E_SERVICE);
+        $this->webClientMock->getKeyMaterial('https://example.com/keys');
+    }
+
+    public function testStalledKeyDownloadRejectsThePartialBodyAndClosesTheSocket(): void
+    {
+        [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        fwrite($peer, "HTTP/1.1 200 OK\r\n\r\nPARTIAL");
+
+        $this->expectException(WebToPayException::class);
+        $this->expectExceptionCode(WebToPayException::E_SERVICE);
+        $this->expectExceptionMessage('timed out');
+        try {
+            $this->clientWithSocket($socket)->getKeyMaterial('https://example.com/keys');
+        } finally {
+            fclose($peer);
+            $this->assertFalse(is_resource($socket));
+        }
+    }
+
+    public function testRequestDeadlineIncludesConnectTime(): void
+    {
+        [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        fwrite($peer, "HTTP/1.1 200 OK\r\n\r\nCONTENT");
+        stream_socket_shutdown($peer, STREAM_SHUT_WR);
+
+        $this->expectException(WebToPayException::class);
+        $this->expectExceptionCode(WebToPayException::E_SERVICE);
+        $this->expectExceptionMessage('timed out');
+        try {
+            $this->clientWithSocket($socket, 60000)->get('https://example.com/content');
+        } finally {
+            fclose($peer);
+        }
+    }
+
+    public function testReadsEntireResponseAcrossMultipleChunks(): void
+    {
+        [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $body = str_repeat('1234567890', 1000);
+        fwrite($peer, "HTTP/1.1 200 OK\r\n\r\n" . $body);
+        stream_socket_shutdown($peer, STREAM_SHUT_WR);
+
+        $client = $this->getMockBuilder(WebToPay_WebClient::class)->onlyMethods(['openSocket'])->getMock();
+        $client->method('openSocket')->willReturn($socket);
+        try {
+            $this->assertSame($body, $client->getKeyMaterial('https://example.com/keys'));
+            $this->assertFalse(is_resource($socket));
+        } finally {
+            fclose($peer);
+        }
+    }
+
+    private function clientWithSocket($socket, int $connectDelay = 0): WebToPay_WebClient
+    {
+        return new class ($socket, $connectDelay) extends WebToPay_WebClient {
+            protected const REQUEST_TIMEOUT = 0.05;
+
+            private $socket;
+
+            private int $connectDelay;
+
+            public function __construct($socket, int $connectDelay)
+            {
+                $this->socket = $socket;
+                $this->connectDelay = $connectDelay;
+            }
+
+            protected function openSocket(string $host, int $port, &$errno, &$errstr, float $timeout = 30)
+            {
+                usleep($this->connectDelay);
+
+                return $this->socket;
+            }
+        };
+    }
+
     public function getHttpsKeyUrisAndOkResponses(): iterable
     {
         $ok = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nKEY\n";

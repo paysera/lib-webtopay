@@ -204,9 +204,7 @@ class WebToPay
     }
 
     /**
-     * Parses request (query) data and validates its signature.
-     *
-     * @param array<string, string> $query usually $_GET
+     * @param array<string, mixed> $query
      * @param int|null $projectId
      * @param string|null $password
      *
@@ -218,6 +216,7 @@ class WebToPay
      */
     public static function validateAndParseData(array $query, ?int $projectId, ?string $password): array
     {
+        WebToPay_CallbackValidator::validateRequestFields($query);
         $factory = new WebToPay_Factory(
             [
                 WebToPay_Config::PARAM_PROJECT_ID => $projectId,
@@ -632,11 +631,7 @@ class WebToPay_Factory
 
     protected ?WebToPay_WebClient $webClient = null;
 
-    protected ?WebToPay_CallbackValidator $callbackValidator = null;
-
     protected ?WebToPay_RequestBuilder $requestBuilder = null;
-
-    protected ?WebToPay_Sign_SignCheckerInterface $signer = null;
 
     protected ?WebToPay_SmsAnswerSender $smsAnswerSender = null;
 
@@ -664,44 +659,37 @@ class WebToPay_Factory
         );
     }
 
-    /**
-     * If passed true the factory will use sandbox when constructing URLs
-     */
     public function useSandbox(bool $enableSandbox): self
     {
-        if ($enableSandbox) {
-            $this->environment = WebToPay_Config::SANDBOX;
-        } else {
-            $this->environment = WebToPay_Config::PRODUCTION;
+        $environment = $enableSandbox ? WebToPay_Config::SANDBOX : WebToPay_Config::PRODUCTION;
+        if ($this->environment !== $environment) {
+            $this->configuration->switchEnvironment($environment);
+            $this->environment = $environment;
+            $this->urlBuilder = null;
+            $this->requestBuilder = null;
+            $this->smsAnswerSender = null;
+            $this->paymentMethodListProvider = null;
         }
-
-        $this->configuration->switchEnvironment($this->environment);
 
         return $this;
     }
 
     /**
-     * Creates or gets callback validator instance
-     *
      * @throws WebToPayException
      * @throws WebToPay_Exception_Configuration
      */
     public function getCallbackValidator(): WebToPay_CallbackValidator
     {
-        if ($this->callbackValidator === null) {
-            if ($this->configuration->getProjectId() === null) {
-                throw new WebToPay_Exception_Configuration('You have to provide project ID');
-            }
-
-            $this->callbackValidator = new WebToPay_CallbackValidator(
-                $this->configuration->getProjectId(),
-                $this->getSigner(),
-                $this->getUtil(),
-                $this->configuration->getPassword()
-            );
+        if ($this->configuration->getProjectId() === null) {
+            throw new WebToPay_Exception_Configuration('You have to provide project ID');
         }
 
-        return $this->callbackValidator;
+        return new WebToPay_CallbackValidator(
+            $this->configuration->getProjectId(),
+            $this->getSigner(),
+            $this->getUtil(),
+            $this->configuration->getPassword()
+        );
     }
 
     /**
@@ -731,7 +719,7 @@ class WebToPay_Factory
 
     public function getUrlBuilder(): WebToPay_UrlBuilder
     {
-        if ($this->urlBuilder === null || $this->urlBuilder->getEnvironment() !== $this->environment) {
+        if ($this->urlBuilder === null) {
             $this->urlBuilder = new WebToPay_UrlBuilder(
                 $this->configuration,
                 $this->environment
@@ -790,26 +778,14 @@ class WebToPay_Factory
      */
     protected function getSigner(): WebToPay_Sign_SignCheckerInterface
     {
-        if ($this->signer === null) {
-            if (!WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
-                throw new WebToPay_Exception_Configuration('The OpenSSL extension is required to check callback signatures');
-            }
-
-            $webClient = $this->getWebClient();
-            $this->signer = WebToPay_Sign_SS4SignChecker::createFromKeyList(
-                $webClient->getKeyMaterial($this->getUrlBuilder()->buildForCallbackSigningKeys()),
-                $this->getUtil()
-            );
-            if ($this->signer === null) {
-                $publicKey = $webClient->getKeyMaterial($this->getUrlBuilder()->buildForPublicKey());
-                if (strpos($publicKey, '-----BEGIN ') !== 0 || openssl_pkey_get_public($publicKey) === false) {
-                    throw new WebToPayException('Cannot download public key from WebToPay website');
-                }
-                $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
-            }
+        if (!WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
+            throw new WebToPay_Exception_Configuration('The OpenSSL extension is required to check callback signatures');
         }
 
-        return $this->signer;
+        return WebToPay_Sign_SS4SignChecker::createFromKeyList(
+            $this->getWebClient()->getKeyMaterial($this->getUrlBuilder()->buildForCallbackSigningKeys()),
+            $this->getUtil()
+        );
     }
 
     /**
@@ -1041,67 +1017,77 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     protected const PEM_PUBLIC_KEY_PREFIX = '-----BEGIN PUBLIC KEY-----';
 
     /**
-     * @var array<string, array{alg: string, public_key: string}>
+     * @var array<string, array{alg: string, public_key: resource|OpenSSLAsymmetricKey}|null>
      */
-    protected array $keysById;
+    protected array $keysById = [];
 
     protected WebToPay_Util $util;
 
     /**
-     * @param array<string, array{alg: string, public_key: string}> $keysById
+     * @param array<string, array<string, mixed>> $keysById
      */
     public function __construct(array $keysById, WebToPay_Util $util)
     {
-        $this->keysById = $keysById;
         $this->util = $util;
+        foreach ($keysById as $keyId => $key) {
+            $publicKey = $this->loadPublicKey($key);
+            $this->keysById[$keyId] = $publicKey === false
+                ? null
+                : ['alg' => $key['alg'], 'public_key' => $publicKey];
+        }
     }
 
     /**
      * @throws WebToPayException
      */
-    public static function createFromKeyList(string $keyListJson, WebToPay_Util $util): ?self
+    public static function createFromKeyList(string $keyListJson, WebToPay_Util $util): self
     {
-        $keyList = json_decode($keyListJson, true);
-        if (!is_array($keyList) || !array_key_exists('keys', $keyList) || !is_array($keyList['keys'])) {
-            throw new WebToPayException('Cannot read the callback signing key list');
+        $keyList = json_decode($keyListJson);
+        if (!is_object($keyList) || !is_array($keyList->keys ?? null)) {
+            throw new WebToPayException('Cannot read the callback signing key list', WebToPayException::E_SERVICE);
         }
 
         $keysById = [];
-        foreach ($keyList['keys'] as $key) {
-            if (
-                !is_array($key)
-                || !is_string($key['kid'] ?? null)
-                || !is_string($key['alg'] ?? null)
-                || !is_string($key['public_key'] ?? null)
-                || preg_match(self::KEY_ID_PATTERN, $key['kid']) !== 1
-                || isset($keysById[$key['kid']])
-            ) {
-                throw new WebToPayException('Invalid entry in the callback signing key list');
+        foreach ($keyList->keys as $key) {
+            if (!is_string($key->kid ?? null) || preg_match(self::KEY_ID_PATTERN, $key->kid) !== 1) {
+                continue;
             }
-            $keysById[$key['kid']] = ['alg' => $key['alg'], 'public_key' => $key['public_key']];
+            $keysById[$key->kid] = isset($keysById[$key->kid]) ? [] : (array) $key;
         }
 
-        return count($keysById) > 0 ? new self($keysById, $util) : null;
+        $checker = new self($keysById, $util);
+        if (!array_filter($checker->keysById)) {
+            throw new WebToPayException('No usable key in the callback signing key list', WebToPayException::E_SERVICE);
+        }
+
+        return $checker;
     }
 
     /**
      * @param array<string, mixed> $request
      *
-     * @throws WebToPay_Exception_Callback
+     * @throws WebToPayException
      */
     public function checkSign(array $request): bool
     {
         foreach (['data', 'ss4', 'ss4_kid'] as $field) {
-            if (!isset($request[$field]) || !is_string($request[$field]) || $request[$field] === '') {
-                throw new WebToPay_Exception_Callback(
-                    'Not enough parameters in callback: ss4 and ss4_kid are required. '
-                    . 'Set Used documentation version to 4.0 in your Paysera project settings'
-                );
+            if (!array_key_exists($field, $request)) {
+                $message = 'Missing callback field: ' . $field;
+                if ($field === 'ss4') {
+                    $message .= '. Read Callback signatures in the README before changing Used documentation version to 4.0.';
+                }
+                throw new WebToPay_Exception_Callback($message);
+            }
+            if (!is_string($request[$field]) || $request[$field] === '') {
+                throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
             }
         }
 
         $key = $this->keysById[$request['ss4_kid']] ?? null;
         if ($key === null) {
+            if (array_key_exists($request['ss4_kid'], $this->keysById)) {
+                throw new WebToPayException('Unusable callback signing key', WebToPayException::E_SERVICE);
+            }
             throw new WebToPay_Exception_Callback(
                 preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) === 1
                     ? 'Unknown callback signing key id: ' . $request['ss4_kid']
@@ -1112,7 +1098,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
         $ok = openssl_verify(
             $request['data'],
             $this->util->decodeSafeUrlBase64($request['ss4']),
-            $this->loadPublicKey($key),
+            $key['public_key'],
             $this->getAlgorithm($key['alg'])
         );
 
@@ -1120,21 +1106,23 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     }
 
     /**
-     * @param array{alg: string, public_key: string} $key
+     * @param array<string, mixed> $key
      *
-     * @return resource|OpenSSLAsymmetricKey
-     *
-     * @throws WebToPay_Exception_Callback
+     * @return resource|OpenSSLAsymmetricKey|false
      */
     protected function loadPublicKey(array $key)
     {
-        if (strpos($key['public_key'], self::PEM_PUBLIC_KEY_PREFIX) !== 0) {
-            throw new WebToPay_Exception_Callback('Callback signing key is not a PEM public key');
+        if (
+            !is_string($key['alg'] ?? null)
+            || !is_string($key['public_key'] ?? null)
+            || strpos($key['public_key'], self::PEM_PUBLIC_KEY_PREFIX) !== 0
+        ) {
+            return false;
         }
         $publicKey = openssl_pkey_get_public($key['public_key']);
         $details = $publicKey !== false ? openssl_pkey_get_details($publicKey) : false;
         if ($details === false || !$this->matchesAlgorithm($details, $key['alg'])) {
-            throw new WebToPay_Exception_Callback('Callback signing key does not match its algorithm ' . $key['alg']);
+            return false;
         }
 
         return $publicKey;
@@ -1169,6 +1157,8 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
  */
 class WebToPay_CallbackValidator
 {
+    private const SIGNATURE_FIELDS = ['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'];
+
     protected WebToPay_Sign_SignCheckerInterface $signer;
 
     protected WebToPay_Util $util;
@@ -1198,30 +1188,33 @@ class WebToPay_CallbackValidator
     }
 
     /**
-     * Parses callback parameters from query parameters and checks if sign is correct.
-     * Request has parameter "data", which is signed and holds all callback parameters
-     *
-     * @param array<string, string> $requestData
-     *
-     * @return array<string, string> Parsed callback parameters
-     *
+     * @param array<string, mixed> $requestData
+     * @throws WebToPay_Exception_Callback
+     */
+    public static function validateRequestFields(array $requestData): void
+    {
+        if (!array_key_exists('data', $requestData)) {
+            throw new WebToPay_Exception_Callback('"data" parameter not found');
+        }
+        foreach (['data', ...self::SIGNATURE_FIELDS] as $field) {
+            if (array_key_exists($field, $requestData) && !is_string($requestData[$field])) {
+                throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $requestData
+     * @return array<string, string>
      * @throws WebToPayException
      * @throws WebToPay_Exception_Callback
      */
     public function validateAndParseData(array $requestData): array
     {
-        if (!isset($requestData['data'])) {
-            throw new WebToPay_Exception_Callback('"data" parameter not found');
-        }
-
+        self::validateRequestFields($requestData);
         $data = $requestData['data'];
 
-        if (
-            isset($requestData['ss1'])
-            || isset($requestData['ss2'])
-            || isset($requestData['ss3'])
-            || isset($requestData['ss4'])
-        ) {
+        if (array_intersect(self::SIGNATURE_FIELDS, array_keys($requestData))) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback(
                     sprintf(
@@ -1995,8 +1988,6 @@ class WebToPay_PaymentMethodListProvider
     protected WebToPay_WebClient $webClient;
 
     /**
-     * Holds constructed method lists by currency
-     *
      * @var WebToPay_PaymentMethodList[]
      */
     protected array $methodListCache = [];
@@ -2026,29 +2017,26 @@ class WebToPay_PaymentMethodListProvider
     }
 
     /**
-     * Gets payment method list for specified currency
-     *
      * @throws WebToPayException
      */
     public function getPaymentMethodList(?float $amount, ?string $currency): WebToPay_PaymentMethodList
     {
-        if (!isset($this->methodListCache[$currency])) {
-            $xmlAsString = $this->webClient->get(
-                $this->urlBuilder->buildForPaymentsMethodList($this->projectId, (string) $amount, $currency)
-            );
+        $url = $this->urlBuilder->buildForPaymentsMethodList($this->projectId, (string) $amount, $currency);
+        if (!isset($this->methodListCache[$url])) {
+            $xmlAsString = $this->webClient->get($url);
             $useInternalErrors = libxml_use_internal_errors(false);
             $rootNode = simplexml_load_string($xmlAsString);
             libxml_clear_errors();
             libxml_use_internal_errors($useInternalErrors);
             if (!$rootNode) {
-                throw new WebToPayException('Unable to load XML from remote server');
+                throw new WebToPayException('Unable to load XML from remote server ' . $url, WebToPayException::E_SERVICE);
             }
             $methodList = new WebToPay_PaymentMethodList($this->projectId, $currency);
             $methodList->fromXmlNode($rootNode);
-            $this->methodListCache[$currency] = $methodList;
+            $this->methodListCache[$url] = $methodList;
         }
 
-        return $this->methodListCache[$currency];
+        return $this->methodListCache[$url];
     }
 }
 
@@ -2809,6 +2797,12 @@ class WebToPay_UrlBuilder
  */
 class WebToPay_WebClient
 {
+    protected const REQUEST_TIMEOUT = 10;
+
+    private const CONNECT_TIMEOUT = 5.0;
+
+    private ?float $requestDeadline = null;
+
     /**
      * Gets page contents by specified URI. Adds query data if provided to the URI
      * Ignores status code of the response and header fields
@@ -2821,7 +2815,7 @@ class WebToPay_WebClient
      */
     public function get(string $uri, array $queryData = []): string
     {
-        return $this->request($uri, $queryData)['content'];
+        return $this->request($uri, $queryData, WebToPayException::E_INVALID)['content'];
     }
 
     /**
@@ -2837,7 +2831,7 @@ class WebToPay_WebClient
             );
         }
 
-        $response = $this->request($uri, []);
+        $response = $this->request($uri, [], WebToPayException::E_SERVICE);
         if (preg_match('#^HTTP/\d+(?:\.\d+)? +200\b#', $response['header']) !== 1) {
             throw new WebToPayException(
                 sprintf('%s did not answer HTTP 200: %s', $uri, strtok($response['header'], "\r\n")),
@@ -2854,43 +2848,35 @@ class WebToPay_WebClient
      * @return array{header: string, content: string}
      * @throws WebToPayException
      */
-    protected function request(string $uri, array $queryData): array
+    private function request(string $uri, array $queryData, int $errorCode): array
     {
         if (count($queryData) > 0) {
             $uri .= strpos($uri, '?') === false ? '?' : '&';
             $uri .= http_build_query($queryData, '', '&');
         }
         $url = parse_url($uri);
-        if ('https' === strtolower($url['scheme'] ?? '')) {
-            $host = 'ssl://' . ($url['host'] ?? '');
-            $port = 443;
-        } else {
-            $host = $url['host'] ?? '';
-            $port = 80;
-        }
+        $secure = strtolower($url['scheme'] ?? '') === 'https';
+        $host = $url['host'] ?? '';
+        $port = $url['port'] ?? ($secure ? 443 : 80);
+        $authority = $host . (isset($url['port']) ? ':' . $port : '');
 
-        $fp = $this->openSocket($host, $port, $errno, $errstr, 30);
+        $deadline = hrtime(true) / 1e9 + static::REQUEST_TIMEOUT;
+        $fp = $this->openSocket(($secure ? 'ssl://' : '') . $host, $port, $errno, $errstr, self::CONNECT_TIMEOUT);
         if (!$fp) {
-            throw new WebToPayException(sprintf('Cannot connect to %s', $uri), WebToPayException::E_INVALID);
+            throw new WebToPayException(sprintf('Cannot connect to %s', $uri), $errorCode);
         }
 
-        if(isset($url['query'])) {
-            $data = ($url['path'] ?? '') . '?' . $url['query'];
-        } else {
-            $data = ($url['path'] ?? '');
-        }
+        $data = ($url['path'] ?? '') . (isset($url['query']) ? '?' . $url['query'] : '');
+        $out = "GET $data HTTP/1.0\r\nHost: $authority\r\nConnection: Close\r\n\r\n";
 
-        $out = "GET " . $data . " HTTP/1.0\r\n";
-        $out .= "Host: " . ($url['host'] ?? '') . "\r\n";
-        $out .= "Connection: Close\r\n\r\n";
-
+        $this->requestDeadline = $deadline;
         $content = $this->getContentFromSocket($fp, $out);
 
         $parts = explode("\r\n\r\n", $content, 2);
         if (count($parts) < 2) {
             throw new WebToPayException(
                 sprintf('Cannot read response from %s', $uri),
-                WebToPayException::E_INVALID
+                $errorCode
             );
         }
 
@@ -2909,7 +2895,7 @@ class WebToPay_WebClient
      */
     protected function openSocket(string $host, int $port, &$errno, &$errstr, float $timeout = 30)
     {
-        return fsockopen($host, $port, $errno, $errstr, $timeout);
+        return @fsockopen($host, $port, $errno, $errstr, $timeout);
     }
 
     /**
@@ -2920,10 +2906,52 @@ class WebToPay_WebClient
      */
     protected function getContentFromSocket($fp, string $out): string
     {
-        fwrite($fp, $out);
-        $content = (string) stream_get_contents($fp);
-        fclose($fp);
+        $this->requestDeadline ??= hrtime(true) / 1e9 + static::REQUEST_TIMEOUT;
+        try {
+            while ($out !== '') {
+                $this->setRemainingTimeout($fp);
+                $written = @fwrite($fp, $out);
+                $this->checkTimeout($fp);
+                if (!$written) {
+                    throw new WebToPayException('Cannot write HTTP request', WebToPayException::E_SERVICE);
+                }
+                $out = substr($out, $written);
+            }
 
-        return $content;
+            $content = '';
+            while (!feof($fp)) {
+                $this->setRemainingTimeout($fp);
+                $chunk = @fread($fp, 8192);
+                $this->checkTimeout($fp);
+                if ($chunk === false || ($chunk === '' && !feof($fp))) {
+                    throw new WebToPayException('Cannot read HTTP response', WebToPayException::E_SERVICE);
+                }
+                $content .= $chunk;
+            }
+
+            return $content;
+        } finally {
+            $this->requestDeadline = null;
+            fclose($fp);
+        }
+    }
+
+    private function setRemainingTimeout($fp): void
+    {
+        $remaining = $this->checkTimeout($fp);
+        $microseconds = (int) ceil($remaining * 1000000);
+        if (!stream_set_timeout($fp, intdiv($microseconds, 1000000), $microseconds % 1000000)) {
+            throw new WebToPayException('Cannot set HTTP timeout', WebToPayException::E_SERVICE);
+        }
+    }
+
+    private function checkTimeout($fp): float
+    {
+        $remaining = $this->requestDeadline - hrtime(true) / 1e9;
+        if ($remaining <= 0 || stream_get_meta_data($fp)['timed_out']) {
+            throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
+        }
+
+        return $remaining;
     }
 }

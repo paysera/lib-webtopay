@@ -20,6 +20,7 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
             'rsa_3072_other' => openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 3072]),
             'rsa_2048' => openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]),
             'ec_p256' => openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']),
+            'ec_p384' => openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'secp384r1']),
         ];
     }
 
@@ -57,6 +58,27 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
                 'signingDigest' => OPENSSL_ALGO_SHA256,
                 'expectedResult' => true,
             ],
+            'An RS384 signature of the published key passes' => [
+                'publishedKey' => 'rsa_3072',
+                'publishedAlgorithm' => 'RS384',
+                'signingKey' => 'rsa_3072',
+                'signingDigest' => OPENSSL_ALGO_SHA384,
+                'expectedResult' => true,
+            ],
+            'An RS512 signature of the published key passes' => [
+                'publishedKey' => 'rsa_3072',
+                'publishedAlgorithm' => 'RS512',
+                'signingKey' => 'rsa_3072',
+                'signingDigest' => OPENSSL_ALGO_SHA512,
+                'expectedResult' => true,
+            ],
+            'An ES384 signature of the published key passes' => [
+                'publishedKey' => 'ec_p384',
+                'publishedAlgorithm' => 'ES384',
+                'signingKey' => 'ec_p384',
+                'signingDigest' => OPENSSL_ALGO_SHA384,
+                'expectedResult' => true,
+            ],
             'An ES256 signature of the published key passes' => [
                 'publishedKey' => 'ec_p256',
                 'publishedAlgorithm' => 'ES256',
@@ -86,17 +108,16 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
      *
      * @param array<string, mixed> $request
      */
-    public function testCheckSignRefusal(
-        string $publishedKey,
-        string $publishedAlgorithm,
-        array $request,
-        string $expectedMessage
-    ) {
-        $checker = $this->createChecker($publishedKey, $publishedAlgorithm);
+    public function testCheckSignRefusal(array $request, string $expectedMessage)
+    {
+        $checker = $this->createChecker('rsa_3072', 'RS256');
 
-        $this->expectException(WebToPay_Exception_Callback::class);
-        $this->expectExceptionMessage($expectedMessage);
-        $checker->checkSign($request);
+        try {
+            $checker->checkSign($request);
+            $this->fail('Expected a callback error');
+        } catch (WebToPay_Exception_Callback $exception) {
+            $this->assertSame($expectedMessage, $exception->getMessage());
+        }
     }
 
     public function checkSignRefusalDataProvider(): array
@@ -105,46 +126,33 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
 
         return [
             'A callback with only the old signatures is refused' => [
-                'publishedKey' => 'rsa_3072',
-                'publishedAlgorithm' => 'RS256',
                 'request' => $legacyOnly,
-                'expectedMessage' => 'ss4 and ss4_kid are required',
+                'expectedMessage' => 'Missing callback field: ss4. Read Callback signatures in the README '
+                    . 'before changing Used documentation version to 4.0.',
             ],
             'A callback without a key id is refused' => [
-                'publishedKey' => 'rsa_3072',
-                'publishedAlgorithm' => 'RS256',
                 'request' => $legacyOnly + ['ss4' => 'c2ln'],
-                'expectedMessage' => 'ss4 and ss4_kid are required',
+                'expectedMessage' => 'Missing callback field: ss4_kid',
             ],
             'A signature sent as an array is refused' => [
-                'publishedKey' => 'rsa_3072',
-                'publishedAlgorithm' => 'RS256',
                 'request' => ['data' => self::DATA, 'ss4' => ['c2ln'], 'ss4_kid' => '2026-12'],
-                'expectedMessage' => 'ss4 and ss4_kid are required',
+                'expectedMessage' => 'Invalid callback field: ss4',
+            ],
+            'An empty signature is refused' => [
+                'request' => $legacyOnly + ['ss4' => ''],
+                'expectedMessage' => 'Invalid callback field: ss4',
+            ],
+            'Empty data is refused' => [
+                'request' => ['data' => ''],
+                'expectedMessage' => 'Invalid callback field: data',
+            ],
+            'Missing data is refused' => [
+                'request' => [],
+                'expectedMessage' => 'Missing callback field: data',
             ],
             'An unknown key id is refused' => [
-                'publishedKey' => 'rsa_3072',
-                'publishedAlgorithm' => 'RS256',
                 'request' => ['data' => self::DATA, 'ss4' => 'c2ln', 'ss4_kid' => '2025-01'],
                 'expectedMessage' => 'Unknown callback signing key id: 2025-01',
-            ],
-            'A published RSA-2048 key is refused' => [
-                'publishedKey' => 'rsa_2048',
-                'publishedAlgorithm' => 'RS256',
-                'request' => ['data' => self::DATA, 'ss4' => 'c2ln', 'ss4_kid' => '2026-12'],
-                'expectedMessage' => 'Callback signing key does not match its algorithm RS256',
-            ],
-            'A key published with an unknown algorithm is refused' => [
-                'publishedKey' => 'rsa_3072',
-                'publishedAlgorithm' => 'HS256',
-                'request' => ['data' => self::DATA, 'ss4' => 'c2ln', 'ss4_kid' => '2026-12'],
-                'expectedMessage' => 'Callback signing key does not match its algorithm HS256',
-            ],
-            'An RSA key published as ES256 is refused' => [
-                'publishedKey' => 'rsa_3072',
-                'publishedAlgorithm' => 'ES256',
-                'request' => ['data' => self::DATA, 'ss4' => 'c2ln', 'ss4_kid' => '2026-12'],
-                'expectedMessage' => 'Callback signing key does not match its algorithm ES256',
             ],
         ];
     }
@@ -189,26 +197,62 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
         ]));
     }
 
-    public function testAKeyThatIsNotPemRefusesOnlyItsOwnKeyId()
+    public function testInvalidEntriesDoNotDisableOtherKeys()
     {
-        $checker = WebToPay_Sign_SS4SignChecker::createFromKeyList(
-            json_encode(['keys' => [
-                ['kid' => '2026-12', 'alg' => 'RS256', 'public_key' => $this->getPublicKey('rsa_3072')],
-                ['kid' => '2027-06', 'alg' => 'RS256', 'public_key' => 'file:///etc/hostname'],
-            ]]),
-            new WebToPay_Util()
-        );
+        $valid = ['kid' => 'current', 'alg' => 'RS256', 'public_key' => $this->getPublicKey('rsa_3072')];
+        $other = ['kid' => 'other'] + $valid;
         $signature = $this->sign('rsa_3072', OPENSSL_ALGO_SHA256);
+        $request = ['data' => self::DATA, 'ss4' => $signature];
+        $invalidEntries = [
+            [$other, $other, $other],
+            [['kid' => 'other'], $other],
+            [$other, ['kid' => 'other']],
+            [['kid' => 'other', 'alg' => 'RS256']],
+            [['alg' => []] + $other],
+            [['public_key' => 42] + $other],
+            [['public_key' => 'file:///etc/hostname'] + $other],
+            [['public_key' => '-----BEGIN PUBLIC KEY-----broken'] + $other],
+            [['public_key' => $this->getPublicKey('rsa_2048')] + $other],
+            [['alg' => 'HS256'] + $other],
+            [['alg' => 'ES256'] + $other],
+            [['alg' => 'ES256', 'public_key' => $this->getPublicKey('ec_p384')] + $other],
+            [['alg' => 'ES384', 'public_key' => $this->getPublicKey('ec_p256')] + $other],
+        ];
 
-        $this->assertTrue($checker->checkSign(['data' => self::DATA, 'ss4' => $signature, 'ss4_kid' => '2026-12']));
-        $this->expectException(WebToPay_Exception_Callback::class);
-        $this->expectExceptionMessage('Callback signing key is not a PEM public key');
-        $checker->checkSign(['data' => self::DATA, 'ss4' => $signature, 'ss4_kid' => '2027-06']);
+        foreach ($invalidEntries as $entries) {
+            $this->assertInvalidKeyList(json_encode(['keys' => $entries]));
+            $entries[] = ['kid' => 'bad:id'] + $valid;
+            $entries[] = null;
+            $entries[] = $valid;
+            $checker = WebToPay_Sign_SS4SignChecker::createFromKeyList(json_encode(['keys' => $entries]), new WebToPay_Util());
+
+            $this->assertTrue($checker->checkSign($request + ['ss4_kid' => 'current']));
+            try {
+                $checker->checkSign($request + ['ss4_kid' => 'other']);
+                $this->fail('Expected a key list error');
+            } catch (WebToPayException $exception) {
+                $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            }
+        }
     }
 
-    public function testCreateFromEmptyKeyListKeepsTheLegacyChecker()
+    public function testKeysMustBeAJsonListWithAUsableKey()
     {
-        $this->assertNull(WebToPay_Sign_SS4SignChecker::createFromKeyList('{"keys":[]}', new WebToPay_Util()));
+        $entry = ['kid' => 'current', 'alg' => 'RS256', 'public_key' => $this->getPublicKey('rsa_3072')];
+        $this->assertInvalidKeyList('{"keys":[]}');
+        $this->assertInvalidKeyList('{"keys":{}}');
+        $this->assertInvalidKeyList(json_encode(['keys' => (object) [$entry]]));
+        $this->assertInvalidKeyList(json_encode(['keys' => [['kid' => 'bad:id'] + $entry]]));
+    }
+
+    private function assertInvalidKeyList(string $json): void
+    {
+        try {
+            WebToPay_Sign_SS4SignChecker::createFromKeyList($json, new WebToPay_Util());
+            $this->fail('Expected a key list error');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+        }
     }
 
     private function createChecker(string $publishedKey, string $publishedAlgorithm): WebToPay_Sign_SS4SignChecker

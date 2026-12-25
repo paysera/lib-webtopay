@@ -42,12 +42,39 @@ class WebToPay_CallbackValidatorTest extends TestCase
         $this->validator->validateAndParseData([]);
     }
 
+    public function invalidCallbackFields(): iterable
+    {
+        foreach (['data', 'ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'] as $field) {
+            yield $field . ' array' => [[$field => ['x']] + ['data' => 'x'], $field];
+            yield $field . ' null' => [[$field => null] + ['data' => 'x'], $field];
+        }
+    }
+
+    /**
+     * @dataProvider invalidCallbackFields
+     */
+    public function testRejectsNonStringFieldsBeforeVerification(array $request, string $field): void
+    {
+        $this->signer->expects($this->never())->method('checkSign');
+        $this->util->expects($this->never())->method('decodeSafeUrlBase64');
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionMessage('Invalid callback field: ' . $field);
+        $this->validator->validateAndParseData($request);
+    }
+
+    public function testStaticMethodChecksDataBeforeBuildingValidator(): void
+    {
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionMessage('Invalid callback field: data');
+        WebToPay::validateAndParseData(['data' => ['x']], null, null);
+    }
+
     public function getRequestDataForCheckingSign(): iterable
     {
         yield 'ss1' => [
             'request' => [
                 'data' => 'abcdef',
-                'ss2' => 'zxcvb',
+                'ss1' => 'zxcvb',
             ],
         ];
 
@@ -69,6 +96,12 @@ class WebToPay_CallbackValidatorTest extends TestCase
             'request' => [
                 'data' => 'abcdef',
                 'ss4' => 'zxcvb',
+            ],
+        ];
+
+        yield 'ss4_kid without ss4' => [
+            'request' => [
+                'data' => 'abcdef',
                 'ss4_kid' => '2026-12',
             ],
         ];
@@ -225,11 +258,12 @@ class WebToPay_CallbackValidatorTest extends TestCase
 
         yield 'type is set; all additional parameters are set' => [
             'callback' => [
+                'type' => 'macro',
                 'to' => '123',
                 'from' => '456',
                 'sms' => '789',
             ],
-            'expectedType' => 'micro',
+            'expectedType' => 'macro',
         ];
 
         yield 'type is not set; only additional `to` parameter is set' => [

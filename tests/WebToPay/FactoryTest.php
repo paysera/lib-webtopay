@@ -65,6 +65,7 @@ class WebToPay_FactoryTest extends TestCase
         $builder = $this->factory->getRequestBuilder();
 
         $this->assertSame($builder, $this->factory->getRequestBuilder());
+        $this->assertNotSame($builder, $this->factory->useSandbox(true)->getRequestBuilder());
     }
 
     /**
@@ -77,6 +78,7 @@ class WebToPay_FactoryTest extends TestCase
         $sender = $this->factory->getSmsAnswerSender();
 
         $this->assertSame($sender, $this->factory->getSmsAnswerSender());
+        $this->assertNotSame($sender, $this->factory->useSandbox(true)->getSmsAnswerSender());
     }
 
     /**
@@ -90,6 +92,7 @@ class WebToPay_FactoryTest extends TestCase
         $provider = $this->factory->getPaymentMethodListProvider();
 
         $this->assertSame($provider, $this->factory->getPaymentMethodListProvider());
+        $this->assertNotSame($provider, $this->factory->useSandbox(true)->getPaymentMethodListProvider());
     }
 
     /**

@@ -1,16 +1,23 @@
 Version history
 ===============
 Version 4.0.0 - unreleased
-    * added the SS4 signature: a callback signed with a key from https://www.paysera.com/download/callback-signing-keys.json (RSA-3072 RS256 by default), identified by ss4_kid
-    * BC break: once that list holds a key, only ss4 is checked; a callback without ss4 is refused, so the request can no longer choose the weaker ss2 or ss3
-    * prepare every callback handler on a shared project to accept ss4 before activation; then activate the prepared 4.0.0 library or custom ss4 handler upgrades together with setting Used documentation version to 4.0 in the Paysera project settings, which adds ss4 to every signed callback of the project, including callbacks of earlier payments and refunds
-    * until 2027-06-30, Paysera sends ss1 and ss2, and ss3 for requests from version 1.9 or later, beside ss4 for callbacks that have not switched to strong callbacks; after the project is marked for strong callbacks, it may omit the legacy signatures immediately, including for SMS callbacks and callbacks without a request version, so a handler that still depends on a legacy signature can break and a 3.x rollback can break callbacks
-    * if you override routes for a staging or mock setup, override the callbackSigningKeys route too; otherwise the production key list is used and callbacks signed only with ss2 or ss3 are refused once a key is published
-    * a key list entry whose public_key is not a PEM public key refuses only the callbacks signed with its kid
-    * BC break: a key list that cannot be read stops the check instead of falling back to ss2 or ss3
-    * the key list is downloaded like the public key since 3.1.8: over https only, and only from an HTTP 200 answer; otherwise the check stops with WebToPay_Exception_Configuration (not https) or a WebToPayException with code E_SERVICE that names the URL and the status line, e.g. "https://www.paysera.com/download/callback-signing-keys.json did not answer HTTP 200: HTTP/1.1 404 Not Found"
-    * BC break: the OpenSSL extension is required; the MD5 SS1 fallback without OpenSSL is removed
-    * fixed src/includes.php, which included the renamed SS2SignChecker.php and did not include EnvReader.php
+
+**Breaking changes – read before you update**
+
+- PHP 7.4 or later, OpenSSL, and JSON are required. A signed callback now needs a valid `ss4` and `ss4_kid`. Encrypted callbacks rely on the project password alone. Keep it secret.
+- Prepare every integration on the project for ss4 before the first live 4.0 request or setting change. A signed live request can mark the project automatically. Save *Used documentation version* as 4.0, then activate all prepared handlers immediately. Check delivery and repeat refused callbacks in *Received payments*. See [Callback signatures](README.md#callback-signatures).
+- Legacy signatures can stop before the planned 30 June 2027 cutoff. While enabled, signed requests from 1.6 get ss1 and ss2 on callbacks, plus ss3 from 1.9. Keep an ss4 handler if you roll back the shop. Lowering the setting alone cannot guarantee legacy delivery.
+- Fixed `src/includes.php` and the payment method cache for different amounts in the same currency.\n- Each `getCallbackValidator()` reads the list again. Switching environments resets dependent services. Set `callbackSigningKeys` for custom routes. The legacy `publicKey` route is no longer used for callbacks.
+- Only HTTPS and HTTP 200 are accepted by `getKeyMaterial()`. Overrides of `get()` do not affect key downloads. The client uses a 5-second connection timeout and a 10-second request budget.
+- A failed download or a remote list without usable keys raises `WebToPayException::E_SERVICE`. An empty list never enables legacy signatures. Invalid or duplicate entries do not prevent verification with another valid key.
+
+### Release order for maintainers
+
+1. Confirm that 3.1.8 is available. Notify affected projects about the setting, shared projects, and status 5 refunds before tagging.
+2. For the first key, enable signing on every sender before publishing. Verify both production and sandbox return HTTP 200 with a usable list. Verify a real signed test callback against each environment's list and enable alerts on both URLs before merging or tagging.
+3. Check that `WebToPay.php` matches `src` with `php check-bundle.php`. Date this entry at release, tag 4.0.0 and verify the version on Packagist.
+4. Keep signing and both lists available during rollback. Restore the last working signer and matching public keys if needed. Emptying a list or restoring only legacy signatures breaks these clients. For later rotations, publish the next key before using it and retain the previous key during the transition.
+5. Verify migration before retiring legacy signatures. After retirement 3.x and 1.8.1 cannot validate signed callbacks.
 
 Version 3.1.8 - 2026-12-12
     * Security: download the callback public key only over https. A public key route with the http scheme, with no scheme (`//host/...`) or with no host is refused with WebToPay_Exception_Configuration before any connection is made
