@@ -21,11 +21,9 @@ class WebToPay_RequestBuilderTest extends TestCase {
      */
     protected $builder;
 
-    /**
-     * Sets up this test
-     */
-    public function setUp():void {
-        $this->util = $this->createMock('WebToPay_Util', array('encodeSafeUrlBase64'));
+    /** @before */
+    public function createRequestBuilder() {
+        $this->util = $this->getMockBuilder('WebToPay_Util')->getMock();
         $this->urlBuilder = $this->getMockBuilder('WebToPay_UrlBuilder')
             ->disableOriginalConstructor()
             ->getMock();
@@ -33,30 +31,26 @@ class WebToPay_RequestBuilderTest extends TestCase {
         $this->builder = new WebToPay_RequestBuilder(123, 'secret', $this->util, $this->urlBuilder);
     }
 
-    /**
-     * Test build request when no orderid is passed
-     */
     public function testBuildRequestWithNoOrderId() {
-        $this->expectException(WebToPay_Exception_Validation::class);
-        $this->builder->buildRequest(array(
-            'accepturl' => 'http://local.test/',
-            'cancelurl' => 'http://local.test/',
-            'callbackurl' => 'http://local.test/',
-        ));
+        $this->assertInvalidRequest(array(), 'orderid', WebToPayException::E_MISSING);
     }
 
-    /**
-     * Test build request when invalid currency is passed
-     */
     public function testBuildRequestWithInvalidCurrency() {
-        $this->expectException(WebToPay_Exception_Validation::class);
-        $this->builder->buildRequest(array(
-            'orderid' => 123,
-            'accepturl' => 'http://local.test/',
-            'cancelurl' => 'http://local.test/',
-            'callbackurl' => 'http://local.test/',
-            'currency' => 'litai',
-        ));
+        $this->assertInvalidRequest(array('orderid' => 123, 'currency' => 'litai'), 'currency', WebToPayException::E_MAXLEN);
+    }
+
+    private function assertInvalidRequest(array $data, $field, $code) {
+        try {
+            $this->builder->buildRequest($data + array(
+                'accepturl' => 'http://local.test/',
+                'cancelurl' => 'http://local.test/',
+                'callbackurl' => 'http://local.test/',
+            ));
+            $this->fail('The request builder accepted an invalid ' . $field);
+        } catch (WebToPay_Exception_Validation $exception) {
+            $this->assertSame($field, $exception->getField());
+            $this->assertSame($code, $exception->getCode());
+        }
     }
 
     /**
@@ -69,7 +63,7 @@ class WebToPay_RequestBuilderTest extends TestCase {
             ->with(
                 'orderid=123&accepturl=http%3A%2F%2Flocal.test%2F&cancelurl=http%3A%2F%2Flocal.test%2F'
                     . '&callbackurl=http%3A%2F%2Flocal.test%2F&amount=100&some-other-parameter=abc'
-                    . '&version=1.6&projectid=123'
+                    . '&version=4.0.0&projectid=123'
             )
             ->will($this->returnValue('encoded'));
         $this->assertEquals(
@@ -92,7 +86,7 @@ class WebToPay_RequestBuilderTest extends TestCase {
         $this->util
             ->expects($this->once())
             ->method('encodeSafeUrlBase64')
-            ->with('orderid=123&version=1.6&projectid=123&repeat_request=1')
+            ->with('orderid=123&version=4.0.0&projectid=123&repeat_request=1')
             ->will($this->returnValue('encoded'));
         $this->assertEquals(
             array('data' => 'encoded', 'sign' => md5('encodedsecret')),

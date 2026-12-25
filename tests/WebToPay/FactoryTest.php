@@ -17,13 +17,12 @@ class WebToPay_FactoryTest extends TestCase {
      */
     protected $factoryWithoutConfiguration;
 
-    /**
-     * Sets up this test
-     */
-    public function setUp(): void {
+    /** @before */
+    public function createFactories() {
         $this->factory = new WebToPay_Factory(array(
             'projectId' => '123',
             'password' => 'abc',
+            'callbackSigningKeysFile' => __DIR__ . '/../fixtures/saved-key-list.json',
         ));
         $this->factoryWithoutConfiguration = new WebToPay_Factory();
     }
@@ -33,7 +32,7 @@ class WebToPay_FactoryTest extends TestCase {
      */
     public function testGetCallbackValidator() {
         $validator = $this->factory->getCallbackValidator();
-        $this->assertSame($validator, $this->factory->getCallbackValidator());
+        $this->assertNotSame($validator, $this->factory->getCallbackValidator());
         $this->assertInstanceOf('WebToPay_CallbackValidator', $validator);
     }
 
@@ -43,6 +42,7 @@ class WebToPay_FactoryTest extends TestCase {
     public function testGetRequestBuilder() {
         $builder = $this->factory->getRequestBuilder();
         $this->assertSame($builder, $this->factory->getRequestBuilder());
+        $this->assertNotSame($builder, $this->factory->useSandbox(true)->getRequestBuilder());
         $this->assertInstanceOf('WebToPay_RequestBuilder', $builder);
     }
 
@@ -52,6 +52,7 @@ class WebToPay_FactoryTest extends TestCase {
     public function testGetSmsAnswerSender() {
         $sender = $this->factory->getSmsAnswerSender();
         $this->assertSame($sender, $this->factory->getSmsAnswerSender());
+        $this->assertNotSame($sender, $this->factory->useSandbox(true)->getSmsAnswerSender());
         $this->assertInstanceOf('WebToPay_SmsAnswerSender', $sender);
     }
 
@@ -61,38 +62,26 @@ class WebToPay_FactoryTest extends TestCase {
     public function testGetPaymentMethodListProvider() {
         $provider = $this->factory->getPaymentMethodListProvider();
         $this->assertSame($provider, $this->factory->getPaymentMethodListProvider());
+        $this->assertNotSame($provider, $this->factory->useSandbox(true)->getPaymentMethodListProvider());
         $this->assertInstanceOf('WebToPay_PaymentMethodListProvider', $provider);
     }
 
-    /**
-     * Tests exception
-     */
-    public function testGetCallbackValidatorWithoutConfiguration() {
-        $this->expectException(WebToPay_Exception_Configuration::class);
-        $this->factoryWithoutConfiguration->getCallbackValidator();
+    public static function missingConfigurationCases() {
+        return array(
+            array('getCallbackValidator', 'You have to provide project ID'),
+            array('getRequestBuilder', 'You have to provide project password to sign request'),
+            array('getSmsAnswerSender', 'You have to provide project password'),
+            array('getPaymentMethodListProvider', 'You have to provide project ID'),
+        );
     }
 
-    /**
-     * Tests exception
-     */
-    public function testGetRequestBuilderWithoutConfiguration() {
-        $this->expectException(WebToPay_Exception_Configuration::class);
-        $this->factoryWithoutConfiguration->getRequestBuilder();
-    }
-
-    /**
-     * Tests exception
-     */
-    public function testGetSmsAnswerSenderWithoutConfiguration() {
-        $this->expectException(WebToPay_Exception_Configuration::class);
-        $this->factoryWithoutConfiguration->getSmsAnswerSender();
-    }
-
-    /**
-     * Tests exception
-     */
-    public function testGetPaymentMethodListProviderWithoutConfiguration() {
-        $this->expectException(WebToPay_Exception_Configuration::class);
-        $this->factoryWithoutConfiguration->getPaymentMethodListProvider();
+    /** @dataProvider missingConfigurationCases */
+    public function testGetterWithoutConfiguration($method, $message) {
+        try {
+            $this->factoryWithoutConfiguration->$method();
+            $this->fail($method . ' accepted missing configuration');
+        } catch (WebToPay_Exception_Configuration $exception) {
+            $this->assertSame($message, $exception->getMessage());
+        }
     }
 }

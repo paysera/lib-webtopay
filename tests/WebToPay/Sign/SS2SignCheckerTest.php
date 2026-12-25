@@ -63,11 +63,9 @@ WH/7s1IG3gHc08EcYjgZVeZrFKatRYXs8frLsnQPBeuZmQBFxBFUd8L+5vOZo7AP
      */
     protected $util;
 
-    /**
-     * Sets up this test
-     */
-    public function setUp(): void {
-        $this->util = $this->createMock('WebToPay_Util', array('decodeSafeUrlBase64'));
+    /** @before */
+    public function createSignChecker() {
+        $this->util = $this->getMockBuilder('WebToPay_Util')->getMock();
         $this->signChecker = new WebToPay_Sign_SS2SignChecker(self::$publicKey, $this->util);
     }
 
@@ -75,12 +73,19 @@ WH/7s1IG3gHc08EcYjgZVeZrFKatRYXs8frLsnQPBeuZmQBFxBFUd8L+5vOZo7AP
      * Should throw exception if not all required parameters are passed
      */
     public function testCheckSignWithoutInformation() {
-        $this->expectException(WebToPay_Exception_Callback::class);
-        $this->signChecker->checkSign(array(
-            'projectid' => '123',
-            'ss1' => 'asd',
-            'ss2' => 'zxc',
-        ));
+        $this->util->expects($this->never())->method('decodeSafeUrlBase64');
+        foreach (array(
+            array('projectid' => '123', 'ss1' => 'asd', 'ss2' => 'zxc'),
+            array('data' => 'abc', 'ss2' => array('x')),
+            array('data' => array('abc'), 'ss2' => 'x'),
+        ) as $request) {
+            try {
+                $this->signChecker->checkSign($request);
+                $this->fail('The malformed signature was not refused');
+            } catch (WebToPay_Exception_Callback $exception) {
+                $this->assertNotSame('', $exception->getMessage());
+            }
+        }
     }
 
     /**

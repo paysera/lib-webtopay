@@ -60,6 +60,12 @@ class WebToPayException extends Exception {
      */
     const E_DEPRECATED_USAGE = 11;
 
+    const E_UNKNOWN_KEY_ID = 12;
+
+    const E_DECRYPTION = 13;
+
+    const E_MISSING_SIGNATURE = 14;
+
     /**
      * @var string|boolean
      */

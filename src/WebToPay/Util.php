@@ -33,15 +33,22 @@ class WebToPay_Util
     }
 
     /**
-     * Decrypts string with aes-256-gcm algorithm
-     *
      * @param string $stringToDecrypt
      * @param string $key
      *
      * @return string|null
+     * @throws WebToPay_Exception_Configuration
      */
     function decryptGCM($stringToDecrypt, $key) {
+        if (PHP_VERSION_ID < 70100) {
+            throw new WebToPay_Exception_Configuration(
+                'No signature fields received. Encrypted callbacks require PHP 7.1 or later.'
+            );
+        }
         $ivLength = openssl_cipher_iv_length(self::GCM_CIPHER);
+        if ($ivLength === false || strlen($stringToDecrypt) <= $ivLength + self::GCM_AUTH_KEY_LENGTH) {
+            return null;
+        }
         $iv = substr($stringToDecrypt, 0, $ivLength);
         $ciphertext = substr($stringToDecrypt, $ivLength, -self::GCM_AUTH_KEY_LENGTH);
         $tag = substr($stringToDecrypt, -self::GCM_AUTH_KEY_LENGTH);

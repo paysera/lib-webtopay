@@ -45,33 +45,57 @@ class WebToPay_CallbackValidator {
         $this->password = $password;
     }
 
-    /**
-     * Parses callback parameters from query parameters and checks if sign is correct.
-     * Request has parameter "data", which is signed and holds all callback parameters
-     *
-     * @param array $requestData
-     *
-     * @return array Parsed callback parameters
-     *
-     * @throws WebToPayException
-     * @throws WebToPay_Exception_Callback
-     */
-    public function validateAndParseData(array $requestData) {
+    public static function preflight(array $query) {
+        self::validateRequestFields($query);
+        if (self::hasSignatureField($query) && WebToPay_Sign_SS4SignChecker::decodeSignature($query) === false) {
+            throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
+        }
+    }
+
+    public static function validateRequestFields(array $requestData) {
         if (!isset($requestData['data'])) {
             throw new WebToPay_Exception_Callback('"data" parameter not found');
         }
+        foreach (array('data', 'ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid') as $field) {
+            if (isset($requestData[$field]) && !is_string($requestData[$field])) {
+                throw new WebToPay_Exception_Callback('"' . $field . '" parameter must be a string');
+            }
+        }
+        if ($requestData['data'] === '') {
+            throw new WebToPay_Exception_Callback('"data" parameter is empty');
+        }
+    }
 
+    public static function hasSignatureField(array $requestData) {
+        foreach (array('ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid') as $field) {
+            if (isset($requestData[$field]) && $requestData[$field] !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return array{type:'macro',status:WebToPay::STATUS_PAYMENT_CONFIRMED,...}
+     *     |array{type:'macro',status:WebToPay::STATUS_REFUND,refund_amount:string,refund_currency:string,refund_timestamp:string,...}
+     *     |array{type:'macro'|'micro',status?:string,...}
+     */
+    public function validateAndParseData(array $requestData) {
+        self::validateRequestFields($requestData);
         $data = $requestData['data'];
 
-        if (isset($requestData['ss1']) || isset($requestData['ss2'])) {
+        if (self::hasSignatureField($requestData)) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback('Invalid sign parameters, check $_GET length limit');
             }
 
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
-            if (null === $this->password) {
-                throw new WebToPay_Exception_Configuration('You have to provide project password');
+            if (null === $this->password || '' === (string) $this->password) {
+                throw new WebToPay_Exception_Configuration(
+                    'No signature fields received. Encrypted callbacks require a project password.'
+                );
             }
 
             $queryString = $this->util->decryptGCM(
@@ -80,7 +104,10 @@ class WebToPay_CallbackValidator {
             );
 
             if (null === $queryString) {
-                throw new WebToPay_Exception_Callback('Callback data decryption failed');
+                throw new WebToPay_Exception_Callback(
+                    'No signature fields received. Callback data decryption failed.',
+                    WebToPayException::E_DECRYPTION
+                );
             }
         }
         $request = $this->util->parseHttpQuery($queryString);

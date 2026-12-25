@@ -19,7 +19,6 @@
  * @package    WebToPay
  * @author     EVP International
  * @license    http://www.gnu.org/licenses/lgpl.html
- * @version    1.6
  * @link       http://www.webtopay.com/
  */
 
@@ -29,10 +28,14 @@
  */
 class WebToPay {
 
-    /**
-     * WebToPay Library version.
-     */
-    const VERSION = '1.6';
+    const LIBRARY_VERSION = '1.10.0';
+    const PROTOCOL_VERSION = '4.0.0';
+    const VERSION = self::PROTOCOL_VERSION;
+
+    const STATUS_PAYMENT_CONFIRMED = '1';
+    const STATUS_REFUND = '5';
+
+    const LIBRARY_DIR = __DIR__;
 
     /**
      * Server URL where all requests should go.
@@ -165,71 +168,62 @@ class WebToPay {
     }
 
     /**
-     * Parses response from WebToPay server and validates signs.
-     *
-     * This function accepts both micro and macro responses.
-     *
-     * First parameter usualy should be $_GET array.
-     *
-     * Description about response can be found here:
-     * makro: https://developers.paysera.com/en/checkout/integrations/integration-specification
-     * mikro: https://developers.paysera.com/en/sms-keywords/current#sms_keywords_specification
-     *
-     * If response is not correct, WebToPayException will be raised.
-     *
-     * @param array $query    Response array
+     * @param array $query
      * @param array $userData
      *
      * @return array
      *
      * @throws WebToPayException
-     * @deprecated use validateAndParseData() and check status code yourself
+     * @deprecated
+     * @see WebToPay::validateAndParseData()
      */
     public static function checkResponse($query, $userData = array()) {
         $projectId = isset($userData['projectid']) ? $userData['projectid'] : null;
         $password = isset($userData['sign_password']) ? $userData['sign_password'] : null;
         $logFile = isset($userData['log']) ? $userData['log'] : null;
+        $context = 'CALLBACK';
 
         try {
             $data = self::validateAndParseData($query, $projectId, $password);
-            if ($data['type'] == 'macro' && $data['status'] != 1) {
+            if ($logFile) {
+                $context .= self::formatLogIdentifiers($data, $data['type']);
+            }
+            if ($data['type'] === 'macro'
+                && (!isset($data['status']) || $data['status'] !== self::STATUS_PAYMENT_CONFIRMED)
+            ) {
                 throw new WebToPayException('Expected status code 1', WebToPayException::E_DEPRECATED_USAGE);
             }
 
             if ($logFile) {
-                self::log('OK', http_build_query($data, '', '&'), $logFile);
+                self::log('OK', $context, $logFile);
             }
             return $data;
 
         } catch (WebToPayException $exception) {
-        	if ($logFile && $exception->getCode() != WebToPayException::E_DEPRECATED_USAGE) {
-                self::log('ERR', $exception . "\nQuery: " . http_build_query($query, '', '&'), $logFile);
+            if ($logFile) {
+                self::log('ERR', $context . ' ' . self::formatLogError($exception), $logFile);
             }
             throw $exception;
         }
     }
 
     /**
-     * Parses request (query) data and validates its signature.
-     *
-     * @param array   $query        usually $_GET
+     * @param array   $query
      * @param integer $projectId
      * @param string  $password
      *
-     * @return array
+     * @return array{type:'macro',status:WebToPay::STATUS_PAYMENT_CONFIRMED,...}
+     *     |array{type:'macro',status:WebToPay::STATUS_REFUND,refund_amount:string,refund_currency:string,refund_timestamp:string,...}
+     *     |array{type:'macro'|'micro',status?:string,...}
      *
      * @throws WebToPayException
      */
     public static function validateAndParseData(array $query, $projectId, $password) {
         $factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
-        $validator = $factory->getCallbackValidator();
-        $data = $validator->validateAndParseData($query);
-        return $data;
+        return $factory->validateAndParseData($query);
     }
 
     /**
-     * Sends SMS answer
-     *
      * @param array $userData
      *
      * @throws WebToPayException
@@ -244,6 +238,7 @@ class WebToPay {
         $text = $userData['msg'];
         $password = $userData['sign_password'];
         $logFile = isset($userData['log']) ? $userData['log'] : null;
+        $context = 'SMS ANSWER' . self::formatLogIdentifiers($userData, 'micro');
 
         try {
 
@@ -251,12 +246,12 @@ class WebToPay {
             $factory->getSmsAnswerSender()->sendAnswer($smsId, $text);
 
             if ($logFile) {
-                self::log('OK', 'SMS ANSWER ' . $smsId . ' ' . $text, $logFile);
+                self::log('OK', $context, $logFile);
             }
 
         } catch (WebToPayException $e) {
             if ($logFile) {
-                self::log('ERR', 'SMS ANSWER ' . $e, $logFile);
+                self::log('ERR', $context . ' ' . self::formatLogError($e), $logFile);
             }
             throw $e;
         }
@@ -279,6 +274,31 @@ class WebToPay {
         return $factory->getPaymentMethodListProvider()->getPaymentMethodList($currency);
     }
 
+    private static function formatLogIdentifiers(array $data, $type) {
+        $fields = $type === 'macro' ? array('orderid', 'requestid', 'status') : array('id');
+        $context = '';
+        foreach ($fields as $field) {
+            if (isset($data[$field]) && (is_string($data[$field]) || is_int($data[$field]))) {
+                $value = str_replace(array("\r", "\n"), '', (string) $data[$field]);
+                $context .= ' ' . $field . '=' . rawurlencode($value);
+            }
+        }
+        return $context;
+    }
+
+    private static function formatLogError(WebToPayException $exception) {
+        $message = $exception->getCode() === WebToPayException::E_SMS_ANSWER
+            ? 'SMS answer failed'
+            : $exception->getMessage();
+        if ($exception->getPrevious() !== null
+            && ($exception->getCode() === WebToPayException::E_SERVICE || $exception instanceof WebToPay_Exception_Configuration)
+        ) {
+            $message .= ' (' . $exception->getPrevious()->getMessage() . ')';
+        }
+        $message = str_replace(array("\r", "\n"), ' ', $message);
+        return sprintf('%s (%d): %s', get_class($exception), $exception->getCode(), $message);
+    }
+
     /**
      * Logs to file. Just skips logging if file is not writeable
      *
@@ -296,7 +316,7 @@ class WebToPay {
             $type,
             isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '-',
             date('[Y-m-d H:i:s O]'),
-            'v' . self::VERSION . ':',
+            'v' . self::LIBRARY_VERSION . ' protocol=' . self::PROTOCOL_VERSION . ':',
             $msg
         );
 
