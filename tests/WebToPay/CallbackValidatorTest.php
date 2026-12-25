@@ -64,8 +64,14 @@ class WebToPay_CallbackValidatorTest extends TestCase {
     }
 
     public function testNonemptyFieldStillRequiresSignatureVerification() {
-        foreach (array('ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid') as $field) {
-            $this->assertTrue(WebToPay_CallbackValidator::hasSignatureField(array($field => '0') + array('ss4' => '')));
+        $fields = array('ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid');
+        $this->signer->expects($this->exactly(count($fields)))->method('checkSign')->willReturn(false);
+        $this->util->expects($this->never())->method('decryptGCM');
+        foreach ($fields as $field) {
+            $this->assertRefused(
+                array($field => '0') + array('data' => 'encoded', 'ss4' => ''),
+                'Invalid sign parameters, check $_GET length limit'
+            );
         }
     }
 
