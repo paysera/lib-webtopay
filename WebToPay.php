@@ -410,6 +410,8 @@ class WebToPayException extends Exception {
 
     const E_UNKNOWN_KEY_ID = 12;
 
+    const E_DECRYPTION = 13;
+
     /**
      * @var string|boolean
      */
@@ -1512,11 +1514,13 @@ class WebToPay_CallbackValidator {
     }
 
     public static function hasSignatureField(array $requestData) {
-        return isset($requestData['ss1'])
-            || isset($requestData['ss2'])
-            || isset($requestData['ss3'])
-            || isset($requestData['ss4'])
-            || isset($requestData['ss4_kid']);
+        foreach (array('ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid') as $field) {
+            if (isset($requestData[$field]) && $requestData[$field] !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1547,7 +1551,10 @@ class WebToPay_CallbackValidator {
             );
 
             if (null === $queryString) {
-                throw new WebToPay_Exception_Callback('No signature fields received. Callback data decryption failed.');
+                throw new WebToPay_Exception_Callback(
+                    'No signature fields received. Callback data decryption failed.',
+                    WebToPayException::E_DECRYPTION
+                );
             }
         }
         $request = $this->util->parseHttpQuery($queryString);

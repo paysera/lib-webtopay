@@ -62,6 +62,8 @@ class WebToPayException extends Exception {
 
     const E_UNKNOWN_KEY_ID = 12;
 
+    const E_DECRYPTION = 13;
+
     /**
      * @var string|boolean
      */

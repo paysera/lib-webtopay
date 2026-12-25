@@ -31,12 +31,13 @@ class WebToPay_CallbackValidatorTest extends TestCase {
         $this->validator = new WebToPay_CallbackValidator(123, $this->signer, $this->util, self::PROJECT_PASSWORD);
     }
 
-    private function assertRefused(array $request, $message) {
+    private function assertRefused(array $request, $message, $code = 0) {
         try {
             $this->validator->validateAndParseData($request);
             $this->fail('The callback was accepted');
         } catch (WebToPay_Exception_Callback $exception) {
             $this->assertSame($message, $exception->getMessage());
+            $this->assertSame($code, $exception->getCode());
         }
     }
 
@@ -50,14 +51,22 @@ class WebToPay_CallbackValidatorTest extends TestCase {
         }
     }
 
-    public function testNullSignaturesLeaveEncryptedDataUnsigned() {
+    public function testSignaturePlaceholdersLeaveEncryptedDataUnsigned() {
         $this->signer->expects($this->never())->method('checkSign');
         $this->util->method('decodeSafeUrlBase64')->willReturn('ciphertext');
-        $this->util->expects($this->once())->method('decryptGCM')->willReturn('projectid=123');
+        $this->util->expects($this->exactly(2))->method('decryptGCM')->willReturn('projectid=123');
         $this->util->method('parseHttpQuery')->willReturn(array('projectid' => '123'));
-        $fields = array_fill_keys(array('ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'), null);
-        $data = $this->validator->validateAndParseData(array('data' => 'encoded') + $fields);
-        $this->assertSame('123', $data['projectid']);
+        foreach (array(null, '') as $placeholder) {
+            $fields = array_fill_keys(array('ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'), $placeholder);
+            $data = $this->validator->validateAndParseData(array('data' => 'encoded') + $fields);
+            $this->assertSame('123', $data['projectid']);
+        }
+    }
+
+    public function testNonemptyFieldStillRequiresSignatureVerification() {
+        foreach (array('ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid') as $field) {
+            $this->assertTrue(WebToPay_CallbackValidator::hasSignatureField(array($field => '0') + array('ss4' => '')));
+        }
     }
 
     public function testSs3AndKeyIdAreTreatedAsSignatureFields() {
@@ -94,7 +103,7 @@ class WebToPay_CallbackValidatorTest extends TestCase {
         $this->util->expects($this->once())->method('decodeSafeUrlBase64')->with('abcdef')->will($this->returnValue('zxc'));
         $this->util->expects($this->once())->method('parseHttpQuery')->with('zxc')->will($this->returnValue($parsed));
 
-        $this->assertRefused($request, 'Bad projectid: 456, should be: 123');
+        $this->assertRefused($request, 'Bad projectid: 456, should be: 123', WebToPayException::E_INVALID);
     }
 
     /**
@@ -140,7 +149,7 @@ class WebToPay_CallbackValidatorTest extends TestCase {
         $this->util->expects($this->once())->method('decryptGCM')->with($encryptedDataString, self::PROJECT_PASSWORD)->will($this->returnValue(null));
         $this->util->expects($this->never())->method('parseHttpQuery');
 
-        $this->assertRefused($request, 'No signature fields received. Callback data decryption failed.');
+        $this->assertRefused($request, 'No signature fields received. Callback data decryption failed.', WebToPayException::E_DECRYPTION);
     }
 
     /**

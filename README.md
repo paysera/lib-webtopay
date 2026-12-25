@@ -63,6 +63,8 @@ Callback signatures
 
 For a signed callback the library checks only `ss4` against the key identified by `ss4_kid`. It refuses a signed callback without a valid `ss4`. Encrypted callbacks carry no signature fields and depend on the project password alone. Keep it secret. Paysera encrypts callbacks only if the project uses encryption. Decryption requires PHP 7.1 or later. Older PHP versions refuse encrypted callbacks.
 
+For encrypted callbacks, omit the signature fields. The library treats `null` and `''` as absent. Any nonempty value in `ss1`, `ss2`, `ss3`, `ss4`, or `ss4_kid` requires signature verification. A signed callback still needs both `ss4` and `ss4_kid`.
+
 ### Payment and refund status
 
 `WebToPay::VERSION` is the protocol version, now 4.0.0. Like other requests from 1.9, new orders include `request_amount`, `request_currency`, `pay_amount`, and `pay_currency` in callbacks. Refunds generate status 5 with `refund_*` fields. Both `WebToPay::validateAndParseData()` and `WebToPay_CallbackValidator::validateAndParseData()` can return refunds. Check `status` before fulfilling an order. Only status 1 confirms payment. Replace the status-1-only `checkResponse()` with `validateAndParseData()` to process refunds. Record refunds separately, including partial refunds. The demo logs and groups identical refund notifications in the same second. Reconcile ambiguous cases against Paysera's records.
@@ -106,6 +108,7 @@ Call `getCallbackValidator()` for each callback. Each call reads the list again.
 Catch `WebToPayException`. If validation or processing fails, do not return `OK`. Log the error class and code privately. Keep passwords, callback data, signatures, full exception text, and stack traces out of logs and public responses. For connection and file errors, `getPrevious()` holds the technical cause. The demo writes that cause to the PHP error log. Keep the log private.
 
 - Alert on `E_SERVICE`. Check the key service and retry when it recovers.
+- For repeated `E_DECRYPTION` errors, check the project password and whether the handler forwards the signature fields. Damaged data can also cause this error.
 - Repeated `E_UNKNOWN_KEY_ID` errors can mean the list is stale. Check the published list for the correct environment. Never trust a key supplied by a caller.
 - For a signed callback, alert on missing `ss4` or `ss4_kid`. Check the project version and parameter filters. If both fields are missing, the library may try decryption.
 

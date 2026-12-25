@@ -36,6 +36,7 @@ class WebToPayTest extends TestCase {
         foreach (array(
             array('data' => 'x', 'ss4' => 'YQ==', 'ss4_kid' => 'k1'),
             array('data' => 'x', 'ss4' => null, 'ss4_kid' => null),
+            array('data' => 'x', 'ss4' => '', 'ss4_kid' => ''),
         ) as $request) {
             try {
                 WebToPay::validateAndParseData($request, null, 'secret');

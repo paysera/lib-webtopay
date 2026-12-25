@@ -13,6 +13,7 @@ Version 1.10.0 – unreleased
 - Set `caFile` for a custom CA bundle. Use separate files for `callbackSigningKeysFile` (production) and `sandboxCallbackSigningKeysFile` (sandbox). Partial route overrides preserve the other defaults.
 - `getKeyMaterial()` requires HTTPS and HTTP 200. Its time budgets are 5 seconds to connect and 10 seconds total. Payment method and SMS requests through `get()` allow 30 seconds to connect and 60 seconds total. DNS lookup can exceed the connection timeout and TLS setup can add time. An SMS timeout leaves delivery uncertain. Check delivery before retrying.
 - Transport errors now raise `E_SERVICE`. An unknown signing key ID raises `E_UNKNOWN_KEY_ID`.
+- Encrypted callbacks accept `null` or empty strings for absent signature fields. Failed decryption raises `WebToPay_Exception_Callback` with code `E_DECRYPTION`.
 - A failed download or a remote list without usable keys raises `WebToPayException::E_SERVICE`. An empty list never enables legacy signatures. Invalid or duplicate entries do not prevent verification with another valid key.
 
 ### Release order for maintainers
