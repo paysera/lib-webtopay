@@ -502,6 +502,27 @@ class WebToPay_RequestBuilderTest extends TestCase
         );
     }
 
+    public function testRepeatKeepsStringOrderIdsUnchanged(): void
+    {
+        $util = new WebToPay_Util();
+        foreach (['123', '00123', 'shop-A/123'] as $orderId) {
+            $request = WebToPay::buildRepeatRequest([
+                'projectid' => 123,
+                'sign_password' => 'secret',
+                'orderid' => $orderId,
+            ]);
+            parse_str($util->decodeSafeUrlBase64($request['data']), $fields);
+            $this->assertSame($orderId, $fields['orderid']);
+            $this->assertSame('1', $fields['repeat_request']);
+        }
+    }
+
+    public function testRepeatRefusesAnInvalidOrderId(): void
+    {
+        $this->expectException(WebToPay_Exception_Validation::class);
+        WebToPay::buildRepeatRequest(['projectid' => 123, 'sign_password' => 'secret', 'orderid' => ['x']]);
+    }
+
     public function getDataFroCheckingBuildingRequestUrlFromData(): iterable
     {
         yield 'no language in request data' => [

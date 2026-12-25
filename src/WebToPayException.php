@@ -64,6 +64,8 @@ class WebToPayException extends Exception
 
     public const E_UNKNOWN_KEY_ID = 12;
 
+    public const E_DECRYPTION = 13;
+
     protected ?string $fieldName = null;
 
     /**

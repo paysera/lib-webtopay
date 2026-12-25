@@ -90,19 +90,17 @@ class WebToPay_RequestBuilder
     }
 
     /**
-     * Builds repeat request data array.
-     *
-     * This method checks all given data and generates correct request data
-     * array or raises WebToPayException on failure.
-     *
-     * @param int $orderId order id of repeated request
+     * @param int|string $orderId
      *
      * @return array<string, mixed>
      *
      * @throws WebToPayException
      */
-    public function buildRepeatRequest(int $orderId): array
+    public function buildRepeatRequest($orderId): array
     {
+        if ((!is_string($orderId) && !is_int($orderId)) || $orderId === '') {
+            throw new WebToPay_Exception_Validation('Invalid order ID', WebToPayException::E_INVALID, 'orderid');
+        }
         $data['orderid'] = $orderId;
         $data['version'] = WebToPay::VERSION;
         $data['projectid'] = $this->projectId;
@@ -112,11 +110,11 @@ class WebToPay_RequestBuilder
     }
 
     /**
-     * Builds the full request url for a repeated request (including the protocol and the domain)
+     * @param int|string $orderId
      *
      * @throws WebToPayException
      */
-    public function buildRepeatRequestUrlFromOrderId(int $orderId): string
+    public function buildRepeatRequestUrlFromOrderId($orderId): string
     {
         $request = $this->buildRepeatRequest($orderId);
 

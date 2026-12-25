@@ -265,6 +265,12 @@ class WebToPay
         }
 
         $smsId = $userData['id'];
+        if (is_string($smsId) && (string) (int) $smsId === $smsId) {
+            $smsId = (int) $smsId;
+        }
+        if (!is_int($smsId)) {
+            throw new WebToPay_Exception_Validation('Invalid SMS ID', WebToPayException::E_INVALID, 'id');
+        }
         $text = $userData['msg'];
         $password = $userData['sign_password'];
         $logFile = $userData['log'] ?? null;
@@ -416,6 +422,8 @@ class WebToPayException extends Exception
 
     public const E_UNKNOWN_KEY_ID = 12;
 
+    public const E_DECRYPTION = 13;
+
     protected ?string $fieldName = null;
 
     /**
@@ -524,19 +532,17 @@ class WebToPay_RequestBuilder
     }
 
     /**
-     * Builds repeat request data array.
-     *
-     * This method checks all given data and generates correct request data
-     * array or raises WebToPayException on failure.
-     *
-     * @param int $orderId order id of repeated request
+     * @param int|string $orderId
      *
      * @return array<string, mixed>
      *
      * @throws WebToPayException
      */
-    public function buildRepeatRequest(int $orderId): array
+    public function buildRepeatRequest($orderId): array
     {
+        if ((!is_string($orderId) && !is_int($orderId)) || $orderId === '') {
+            throw new WebToPay_Exception_Validation('Invalid order ID', WebToPayException::E_INVALID, 'orderid');
+        }
         $data['orderid'] = $orderId;
         $data['version'] = WebToPay::VERSION;
         $data['projectid'] = $this->projectId;
@@ -546,11 +552,11 @@ class WebToPay_RequestBuilder
     }
 
     /**
-     * Builds the full request url for a repeated request (including the protocol and the domain)
+     * @param int|string $orderId
      *
      * @throws WebToPayException
      */
-    public function buildRepeatRequestUrlFromOrderId(int $orderId): string
+    public function buildRepeatRequestUrlFromOrderId($orderId): string
     {
         $request = $this->buildRepeatRequest($orderId);
 
@@ -1281,7 +1287,8 @@ class WebToPay_CallbackValidator
 
             if (null === $queryString) {
                 throw new WebToPay_Exception_Callback(
-                    'Callback data decryption failed. No signature fields received. For signed callbacks forward ss4 and ss4_kid.'
+                    'Callback data decryption failed. No signature fields received. For signed callbacks forward ss4 and ss4_kid.',
+                    WebToPayException::E_DECRYPTION
                 );
             }
         }
@@ -1319,7 +1326,7 @@ class WebToPay_CallbackValidator
     public static function hasSignatureField(array $requestData): bool
     {
         foreach (self::SIGNATURE_FIELDS as $field) {
-            if (isset($requestData[$field])) {
+            if (isset($requestData[$field]) && $requestData[$field] !== '') {
                 return true;
             }
         }

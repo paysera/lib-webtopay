@@ -77,15 +77,24 @@ class WebToPay_CallbackValidatorTest extends TestCase
         $validator->validateAndParseData(['data' => 'encoded']);
     }
 
-    public function testNullSignaturesLeaveEncryptedDataUnsigned(): void
+    public function testSignaturePlaceholdersLeaveEncryptedDataUnsigned(): void
     {
         $this->signer->expects($this->never())->method('checkSign');
         $this->util->method('decodeSafeUrlBase64')->willReturn('ciphertext');
-        $this->util->expects($this->once())->method('decryptGCM')->willReturn('projectid=123');
+        $this->util->expects($this->exactly(2))->method('decryptGCM')->willReturn('projectid=123');
         $this->util->method('parseHttpQuery')->willReturn(['projectid' => '123']);
-        $fields = array_fill_keys(['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'], null);
-        $data = $this->validator->validateAndParseData(['data' => 'encoded'] + $fields);
-        $this->assertSame('123', $data['projectid']);
+        foreach ([null, ''] as $placeholder) {
+            $fields = array_fill_keys(['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'], $placeholder);
+            $data = $this->validator->validateAndParseData(['data' => 'encoded'] + $fields);
+            $this->assertSame('123', $data['projectid']);
+        }
+    }
+
+    public function testNonemptyFieldStillRequiresSignatureVerification(): void
+    {
+        foreach (['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'] as $field) {
+            $this->assertTrue(WebToPay_CallbackValidator::hasSignatureField([$field => '0'] + ['ss4' => '']));
+        }
     }
 
     public function testStaticMethodChecksDataBeforeBuildingValidator(): void
@@ -187,6 +196,7 @@ class WebToPay_CallbackValidatorTest extends TestCase
             ->willReturn(null);
 
         $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionCode(WebToPayException::E_DECRYPTION);
         $this->expectExceptionMessage('Callback data decryption failed');
         $this->validator->validateAndParseData($request);
     }

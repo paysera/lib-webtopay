@@ -261,6 +261,12 @@ class WebToPay
         }
 
         $smsId = $userData['id'];
+        if (is_string($smsId) && (string) (int) $smsId === $smsId) {
+            $smsId = (int) $smsId;
+        }
+        if (!is_int($smsId)) {
+            throw new WebToPay_Exception_Validation('Invalid SMS ID', WebToPayException::E_INVALID, 'id');
+        }
         $text = $userData['msg'];
         $password = $userData['sign_password'];
         $logFile = $userData['log'] ?? null;

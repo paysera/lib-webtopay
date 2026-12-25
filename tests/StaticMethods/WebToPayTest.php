@@ -141,6 +141,29 @@ class StaticMethods_WebToPayCase extends AbstractTestCase
         WebToPay::validateAndParseData($request, 123, 'password');
     }
 
+    public function testSmsAnswerAcceptsADecimalStringId(): void
+    {
+        $sender = $this->createMock(WebToPay_SmsAnswerSender::class);
+        $sender->expects($this->once())->method('sendAnswer')->with($this->identicalTo(123), 'text');
+        $this->factoryMock->shouldReceive('getSmsAnswerSender')->once()->andReturn($sender);
+        /** @phpstan-ignore-next-line */
+        WebToPay::smsAnswer(['id' => '123', 'msg' => 'text', 'sign_password' => 'secret']);
+    }
+
+    public function testInvalidSmsIdsFailBeforeSending(): void
+    {
+        $this->factoryMock->shouldNotReceive('getSmsAnswerSender');
+        foreach (['', '12x', '1e3', (string) PHP_INT_MAX . '0', ['id']] as $id) {
+            try {
+                /** @phpstan-ignore-next-line */
+                WebToPay::smsAnswer(['id' => $id, 'msg' => 'text', 'sign_password' => 'secret']);
+                $this->fail('Invalid SMS ID was accepted');
+            } catch (WebToPay_Exception_Validation $exception) {
+                $this->assertSame(WebToPayException::E_INVALID, $exception->getCode());
+            }
+        }
+    }
+
     public function testSmsFailureLogsTheReasonWithoutTheResponseOrMessage(): void
     {
         $log = tempnam(sys_get_temp_dir(), 'webtopay');

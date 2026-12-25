@@ -88,7 +88,8 @@ class WebToPay_CallbackValidator
 
             if (null === $queryString) {
                 throw new WebToPay_Exception_Callback(
-                    'Callback data decryption failed. No signature fields received. For signed callbacks forward ss4 and ss4_kid.'
+                    'Callback data decryption failed. No signature fields received. For signed callbacks forward ss4 and ss4_kid.',
+                    WebToPayException::E_DECRYPTION
                 );
             }
         }
@@ -126,7 +127,7 @@ class WebToPay_CallbackValidator
     public static function hasSignatureField(array $requestData): bool
     {
         foreach (self::SIGNATURE_FIELDS as $field) {
-            if (isset($requestData[$field])) {
+            if (isset($requestData[$field]) && $requestData[$field] !== '') {
                 return true;
             }
         }
