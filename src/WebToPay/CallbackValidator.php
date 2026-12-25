@@ -29,6 +29,7 @@ class WebToPay_CallbackValidator
         int $projectId,
         WebToPay_Sign_SignCheckerInterface $signer,
         WebToPay_Util $util,
+        #[\SensitiveParameter]
         ?string $password = null
     ) {
         $this->signer = $signer;
@@ -64,7 +65,7 @@ class WebToPay_CallbackValidator
         self::validateRequestFields($requestData);
         $data = $requestData['data'];
 
-        if ($this->hasSignatureField($requestData)) {
+        if (self::hasSignatureField($requestData)) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback(
                     sprintf(
@@ -86,7 +87,9 @@ class WebToPay_CallbackValidator
             );
 
             if (null === $queryString) {
-                throw new WebToPay_Exception_Callback('Callback data decryption failed');
+                throw new WebToPay_Exception_Callback(
+                    'Callback data decryption failed. No signature fields received. For signed callbacks forward ss4 and ss4_kid.'
+                );
             }
         }
         $request = $this->util->parseHttpQuery($queryString);
@@ -120,7 +123,7 @@ class WebToPay_CallbackValidator
     /**
      * @param array<string, mixed> $requestData
      */
-    private function hasSignatureField(array $requestData): bool
+    public static function hasSignatureField(array $requestData): bool
     {
         foreach (self::SIGNATURE_FIELDS as $field) {
             if (isset($requestData[$field])) {

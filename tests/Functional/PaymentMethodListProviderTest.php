@@ -106,17 +106,52 @@ class Functional_PaymentMethodListProviderTest extends TestCase
         ];
     }
 
-    public function testCacheSeparatesAmountsInTheSameCurrency(): void
+    public function testOnlyTheLastPaymentMethodListIsCached(): void
     {
         $client = $this->createMock(WebToPay_WebClient::class);
-        $client->expects($this->exactly(2))->method('get')->willReturn(
+        $client->expects($this->exactly(3))->method('get')->willReturn(
             file_get_contents(__DIR__ . '/data/payment-methods.xml')
         );
         $factory = new WebToPay_Factory(['projectId' => 123]);
         $provider = new WebToPay_PaymentMethodListProvider(123, $client, $factory->getUrlBuilder());
         $first = $provider->getPaymentMethodList(100, 'EUR');
-        $this->assertNotSame($first, $provider->getPaymentMethodList(200, 'EUR'));
-        $this->assertSame($first, $provider->getPaymentMethodList(100, 'EUR'));
+        $second = $provider->getPaymentMethodList(200, 'EUR');
+        $this->assertNotSame($first, $second);
+        $this->assertSame($second, $provider->getPaymentMethodList(200, 'EUR'));
+        $this->assertNotSame($first, $provider->getPaymentMethodList(100, 'EUR'));
+    }
+
+    public function testNullCurrencyUsesTheEuroUrlAndList(): void
+    {
+        $client = $this->createMock(WebToPay_WebClient::class);
+        $client->expects($this->once())->method('get')
+            ->with($this->stringEndsWith('/currency:EUR/amount:100'))
+            ->willReturn(file_get_contents(__DIR__ . '/data/payment-methods.xml'));
+        $factory = new WebToPay_Factory(['projectId' => 123]);
+        $provider = new WebToPay_PaymentMethodListProvider(123, $client, $factory->getUrlBuilder());
+        $list = $provider->getPaymentMethodList(100, null);
+        $this->assertSame('EUR', $list->getCurrency());
+        $this->assertSame($list, $provider->getPaymentMethodList(100, 'EUR'));
+    }
+
+    public function testOnlyPopulatedPaymentDocumentsAreCached(): void
+    {
+        $client = $this->createMock(WebToPay_WebClient::class);
+        $client->expects($this->exactly(3))->method('get')->willReturnOnConsecutiveCalls(
+            '<html><body>Maintenance</body></html>',
+            '<payment_types_document currency="EUR"/>',
+            file_get_contents(__DIR__ . '/data/payment-methods.xml')
+        );
+        $factory = new WebToPay_Factory(['projectId' => 123]);
+        $provider = new WebToPay_PaymentMethodListProvider(123, $client, $factory->getUrlBuilder());
+        try {
+            $provider->getPaymentMethodList(100, 'EUR');
+            $this->fail('Expected the maintenance page to be rejected');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+        }
+        $this->assertSame([], $provider->getPaymentMethodList(100, 'EUR')->getCountries());
+        $this->assertArrayHasKey('lt', $provider->getPaymentMethodList(100, 'EUR')->getCountries());
     }
 
     public function testExceptionExpectationDueEmptyRootNode(): void

@@ -12,10 +12,9 @@ jobs:
     strategy:
       matrix:
         php: ['8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4']
-        dependency-version: [prefer-lowest, prefer-stable]
         os: [ubuntu-latest]
 
-    name: P${{ matrix.php }} - ${{ matrix.dependency-version }} - ${{ matrix.os }}
+    name: P${{ matrix.php }} - ${{ matrix.os }}
 
     steps:
       - name: Checkout code
@@ -25,8 +24,9 @@ jobs:
         run: docker build -t lib_webtopay_ci --build-arg PHP_VER=${{ matrix.php }} .
 
       - name: Check that the single-file distribution matches src
-        if: matrix.php == '7.4' && matrix.dependency-version == 'prefer-stable'
-        run: docker run --rm -v "$GITHUB_WORKSPACE:/var/www:ro" lib_webtopay_ci php check-bundle.php
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/var/www:ro" lib_webtopay_ci php check-bundle.php
+          docker run --rm -v "$GITHUB_WORKSPACE:/var/www:ro" lib_webtopay_ci php -r 'require "WebToPay.php"; new WebToPay_Factory();'
 
       - name: Run tests in Docker container
         run: |

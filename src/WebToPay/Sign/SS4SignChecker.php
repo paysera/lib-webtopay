@@ -76,7 +76,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      *
      * @throws WebToPayException
      */
-    public function checkSign(array $request): bool
+    public static function decodeSignature(array $request, WebToPay_Util $util): string
     {
         foreach (['data', 'ss4', 'ss4_kid'] as $field) {
             if (!isset($request[$field])) {
@@ -91,21 +91,36 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
             }
         }
 
+        if (preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) !== 1) {
+            throw new WebToPay_Exception_Callback('Malformed callback signing key id');
+        }
+
+        return preg_match('/\s/', $request['ss4']) ? '' : $util->decodeSafeUrlBase64($request['ss4']);
+    }
+
+    /**
+     * @param array<string, mixed> $request
+     */
+    public function checkSign(array $request): bool
+    {
+        $signature = self::decodeSignature($request, $this->util);
+        if ($signature === '') {
+            return false;
+        }
         $key = $this->keysById[$request['ss4_kid']] ?? null;
         if ($key === null) {
             if (array_key_exists($request['ss4_kid'], $this->keysById)) {
                 throw new WebToPayException('Unusable callback signing key', WebToPayException::E_SERVICE);
             }
             throw new WebToPay_Exception_Callback(
-                preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) === 1
-                    ? 'Unknown callback signing key id: ' . $request['ss4_kid']
-                    : 'Malformed callback signing key id'
+                'Unknown callback signing key id: ' . $request['ss4_kid'],
+                WebToPayException::E_UNKNOWN_KEY_ID
             );
         }
 
         $ok = openssl_verify(
             $request['data'],
-            $this->util->decodeSafeUrlBase64($request['ss4']),
+            $signature,
             $key['public_key'],
             $this->getAlgorithm($key['alg'])
         );

@@ -46,21 +46,27 @@ class WebToPay_PaymentMethodListProvider
      */
     public function getPaymentMethodList(?float $amount, ?string $currency): WebToPay_PaymentMethodList
     {
+        $currency ??= 'EUR';
         $url = $this->urlBuilder->buildForPaymentsMethodList($this->projectId, (string) $amount, $currency);
-        if (!isset($this->methodListCache[$url])) {
-            $xmlAsString = $this->webClient->get($url);
-            $useInternalErrors = libxml_use_internal_errors(false);
-            $rootNode = simplexml_load_string($xmlAsString);
-            libxml_clear_errors();
-            libxml_use_internal_errors($useInternalErrors);
-            if (!$rootNode) {
-                throw new WebToPayException('Unable to load XML from remote server ' . $url, WebToPayException::E_SERVICE);
-            }
-            $methodList = new WebToPay_PaymentMethodList($this->projectId, $currency);
-            $methodList->fromXmlNode($rootNode);
-            $this->methodListCache[$url] = $methodList;
+        if (isset($this->methodListCache[$url])) {
+            return $this->methodListCache[$url];
         }
 
-        return $this->methodListCache[$url];
+        $rootNode = simplexml_load_string(
+            $this->webClient->get($url),
+            SimpleXMLElement::class,
+            LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING
+        );
+        if ($rootNode === false || $rootNode->getName() !== 'payment_types_document') {
+            throw new WebToPayException('Unable to load XML from remote server ' . $url, WebToPayException::E_SERVICE);
+        }
+
+        $methodList = new WebToPay_PaymentMethodList($this->projectId, $currency);
+        $methodList->fromXmlNode($rootNode);
+        if ($methodList->getCountries() !== []) {
+            $this->methodListCache = [$url => $methodList];
+        }
+
+        return $methodList;
     }
 }

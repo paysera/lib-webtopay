@@ -2,9 +2,6 @@
 
 declare(strict_types=1);
 
-/**
- * Creates objects. Also caches to avoid creating several instances of same objects
- */
 class WebToPay_Factory
 {
     /**

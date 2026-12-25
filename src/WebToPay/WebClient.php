@@ -15,8 +15,6 @@ class WebToPay_WebClient
 
     private const KEY_CONNECT_TIMEOUT = 5.0;
 
-    private ?float $requestDeadline = null;
-
     /**
      * Gets page contents by specified URI. Adds query data if provided to the URI
      * Ignores status code of the response and header fields
@@ -41,19 +39,26 @@ class WebToPay_WebClient
         $url = parse_url($uri);
         if (!is_array($url) || strtolower($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') === '') {
             throw new WebToPay_Exception_Configuration(
-                sprintf('Signing keys are downloaded only over https: %s', $uri)
+                sprintf('Signing keys are downloaded only over https: %s', $this->diagnosticUri($uri))
             );
         }
 
         $response = $this->request($uri, [], true);
         if (preg_match('#^HTTP/\d+(?:\.\d+)? +200\b#', $response['header']) !== 1) {
             throw new WebToPayException(
-                sprintf('%s did not answer HTTP 200: %s', $uri, strtok($response['header'], "\r\n")),
+                sprintf('%s did not answer HTTP 200: %s', $this->diagnosticUri($uri), strtok($response['header'], "\r\n")),
                 WebToPayException::E_SERVICE
             );
         }
 
         return $response['content'];
+    }
+
+    private function diagnosticUri(string $uri): string
+    {
+        $uri = substr($uri, 0, strcspn($uri, '?#'));
+
+        return preg_replace('~^((?:[^/]*:)?//)[^/]*@~', '$1', $uri);
     }
 
     /**
@@ -74,29 +79,42 @@ class WebToPay_WebClient
         $port = $url['port'] ?? ($secure ? 443 : 80);
         $authority = $host . (isset($url['port']) ? ':' . $port : '');
 
-        $errorCode = $keyDownload ? WebToPayException::E_SERVICE : WebToPayException::E_INVALID;
         $deadline = hrtime(true) / 1e9 + ($keyDownload ? static::KEY_DOWNLOAD_TIMEOUT : static::REQUEST_TIMEOUT);
         $connectTimeout = $keyDownload ? self::KEY_CONNECT_TIMEOUT : self::CONNECT_TIMEOUT;
         $fp = $this->openSocket(($secure ? 'ssl://' : '') . $host, $port, $errno, $errstr, $connectTimeout);
         if (!$fp) {
-            throw new WebToPayException(sprintf('Cannot connect to %s', $uri), $errorCode);
+            throw new WebToPayException(
+                sprintf('Cannot connect to %s (%d): %s', $this->diagnosticUri($uri), $errno, $errstr ?: 'Unknown error'),
+                WebToPayException::E_SERVICE
+            );
         }
 
         $data = ($url['path'] ?? '') . (isset($url['query']) ? '?' . $url['query'] : '');
         $out = "GET $data HTTP/1.0\r\nHost: $authority\r\nConnection: Close\r\n\r\n";
 
-        $this->requestDeadline = $deadline;
-        $content = $this->getContentFromSocket($fp, $out);
+        if (is_resource($fp)) {
+            stream_context_set_option($fp, 'webtopay', 'deadline', $deadline);
+        }
+        try {
+            $content = $this->getContentFromSocket($fp, $out);
+        } catch (WebToPayException $e) {
+            throw new WebToPayException($e->getMessage() . ' (' . $authority . ')', WebToPayException::E_SERVICE, $e);
+        }
 
         $parts = explode("\r\n\r\n", $content, 2);
         if (count($parts) < 2) {
             throw new WebToPayException(
-                sprintf('Cannot read response from %s', $uri),
-                $errorCode
+                sprintf('Cannot read response from %s', $this->diagnosticUri($uri)),
+                WebToPayException::E_SERVICE
             );
         }
 
         [$header, $content] = $parts;
+        if (preg_match('/^Content-Length:[ \t]*(\d+)[ \t]*\r?$/im', $header, $matches)
+            && (int) $matches[1] !== strlen($content)
+        ) {
+            throw new WebToPayException('Incorrect HTTP response length from ' . $authority, WebToPayException::E_SERVICE);
+        }
 
         return ['header' => $header, 'content' => trim($content)];
     }
@@ -111,7 +129,22 @@ class WebToPay_WebClient
      */
     protected function openSocket(string $host, int $port, &$errno, &$errstr, float $timeout = 30)
     {
-        return @fsockopen($host, $port, $errno, $errstr, $timeout);
+        $fp = @fsockopen($host, $port, $errno, $errstr, $timeout);
+        if (!$fp && !$errstr) {
+            $errstr = $this->socketWarning('fsockopen');
+        }
+
+        return $fp;
+    }
+
+    private function socketWarning(string $operation): string
+    {
+        $error = error_get_last();
+        if (($error['file'] ?? '') !== __FILE__ || strpos($error['message'], $operation . '(') !== 0) {
+            return '';
+        }
+
+        return $error['message'];
     }
 
     /**
@@ -122,48 +155,56 @@ class WebToPay_WebClient
      */
     protected function getContentFromSocket($fp, string $out): string
     {
-        $this->requestDeadline ??= hrtime(true) / 1e9 + static::REQUEST_TIMEOUT;
+        $deadline = stream_context_get_options($fp)['webtopay']['deadline'] ?? hrtime(true) / 1e9 + static::REQUEST_TIMEOUT;
         try {
             while ($out !== '') {
-                $this->setRemainingTimeout($fp);
+                $this->setRemainingTimeout($fp, $deadline);
                 $written = @fwrite($fp, $out);
-                $this->checkTimeout($fp);
+                $this->checkTimeout($fp, $deadline);
                 if (!$written) {
-                    throw new WebToPayException('Cannot write HTTP request', WebToPayException::E_SERVICE);
+                    throw new WebToPayException(
+                        rtrim('Cannot write HTTP request: ' . $this->socketWarning('fwrite'), ': '),
+                        WebToPayException::E_SERVICE
+                    );
                 }
                 $out = substr($out, $written);
             }
 
             $content = '';
             while (!feof($fp)) {
-                $this->setRemainingTimeout($fp);
+                $this->setRemainingTimeout($fp, $deadline);
                 $chunk = @fread($fp, 8192);
-                $this->checkTimeout($fp);
-                if ($chunk === false || ($chunk === '' && !feof($fp))) {
-                    throw new WebToPayException('Cannot read HTTP response', WebToPayException::E_SERVICE);
+                $this->checkTimeout($fp, $deadline);
+                if ($chunk === false || $chunk === '') {
+                    if (feof($fp)) {
+                        break;
+                    }
+                    throw new WebToPayException(
+                        rtrim('Cannot read HTTP response: ' . $this->socketWarning('fread'), ': '),
+                        WebToPayException::E_SERVICE
+                    );
                 }
                 $content .= $chunk;
             }
 
             return $content;
         } finally {
-            $this->requestDeadline = null;
             fclose($fp);
         }
     }
 
-    private function setRemainingTimeout($fp): void
+    private function setRemainingTimeout($fp, float $deadline): void
     {
-        $remaining = $this->checkTimeout($fp);
+        $remaining = $this->checkTimeout($fp, $deadline);
         $microseconds = (int) ceil($remaining * 1000000);
         if (!stream_set_timeout($fp, intdiv($microseconds, 1000000), $microseconds % 1000000)) {
             throw new WebToPayException('Cannot set HTTP timeout', WebToPayException::E_SERVICE);
         }
     }
 
-    private function checkTimeout($fp): float
+    private function checkTimeout($fp, float $deadline): float
     {
-        $remaining = $this->requestDeadline - hrtime(true) / 1e9;
+        $remaining = $deadline - hrtime(true) / 1e9;
         if ($remaining <= 0 || stream_get_meta_data($fp)['timed_out']) {
             throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
         }

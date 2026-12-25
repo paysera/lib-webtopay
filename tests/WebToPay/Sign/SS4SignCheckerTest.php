@@ -157,6 +157,14 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
         ];
     }
 
+    public function testUnknownKeyHasADistinctErrorCode(): void
+    {
+        $checker = $this->createChecker('rsa_3072', 'RS256');
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionCode(WebToPayException::E_UNKNOWN_KEY_ID);
+        $checker->checkSign(['data' => self::DATA, 'ss4' => 'c2ln', 'ss4_kid' => 'unknown']);
+    }
+
     public function testCheckSignKeepsAMalformedKeyIdOutOfTheMessage()
     {
         $checker = $this->createChecker('rsa_3072', 'RS256');

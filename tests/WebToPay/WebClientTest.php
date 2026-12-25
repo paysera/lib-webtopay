@@ -23,9 +23,15 @@ class WebToPay_WebClientTest extends TestCase
             ->with('ssl://example.com', 443)
             ->willReturn(false);
 
-        $this->expectException(WebToPayException::class);
-        $this->expectExceptionMessage('Cannot connect to https://example.com?param1=value1&param2=value2');
-        $this->webClientMock->get('https://example.com', ['param1' => 'value1', 'param2' => 'value2']);
+        try {
+            $this->webClientMock->get('https://example.com?message=private', ['transaction' => 'secret']);
+            $this->fail('Expected a connection error');
+        } catch (WebToPayException $e) {
+            $this->assertSame(WebToPayException::E_SERVICE, $e->getCode());
+            $this->assertStringContainsString('Cannot connect to https://example.com', $e->getMessage());
+            $this->assertStringNotContainsString('private', $e->getMessage());
+            $this->assertStringNotContainsString('secret', $e->getMessage());
+        }
     }
 
     public function getDataForTestingGet(): iterable
@@ -103,11 +109,20 @@ class WebToPay_WebClientTest extends TestCase
 
     public function testKeyDownloadConnectionFailureIsAServiceError(): void
     {
-        $this->webClientMock->method('openSocket')->willReturn(false);
+        $client = new class () extends WebToPay_WebClient {
+            protected function openSocket(string $host, int $port, &$errno, &$errstr, float $timeout = 30)
+            {
+                $errno = 111;
+                $errstr = 'Connection refused';
+
+                return false;
+            }
+        };
 
         $this->expectException(WebToPayException::class);
         $this->expectExceptionCode(WebToPayException::E_SERVICE);
-        $this->webClientMock->getKeyMaterial('https://example.com/keys');
+        $this->expectExceptionMessage('Cannot connect to https://example.com/keys (111): Connection refused');
+        $client->getKeyMaterial('https://user:password@example.com/keys?token=private');
     }
 
     public function testKeyDownloadTruncatedHeadersAreAServiceError(): void
@@ -127,7 +142,7 @@ class WebToPay_WebClientTest extends TestCase
 
         $this->expectException(WebToPayException::class);
         $this->expectExceptionCode(WebToPayException::E_SERVICE);
-        $this->expectExceptionMessage('timed out');
+        $this->expectExceptionMessage('timed out (example.com)');
         try {
             $this->clientWithSocket($socket)->getKeyMaterial('https://example.com/keys');
         } finally {
@@ -144,6 +159,82 @@ class WebToPay_WebClientTest extends TestCase
         try {
             $client = $this->clientWithSocket($socket, 60000);
             $this->assertSame('CONTENT', $client->get('https://example.com/content'));
+        } finally {
+            fclose($peer);
+        }
+    }
+
+    public function testWriteFailureNamesTheHostWithoutQueryData(): void
+    {
+        [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        fclose($peer);
+        try {
+            $this->clientWithSocket($socket)->get('https://example.com:8443/sms', ['message' => 'private']);
+            $this->fail('Expected a write error');
+        } catch (WebToPayException $e) {
+            $this->assertSame(WebToPayException::E_SERVICE, $e->getCode());
+            $this->assertStringContainsString('Cannot write HTTP request', $e->getMessage());
+            $this->assertStringContainsString('example.com:8443', $e->getMessage());
+            $this->assertStringNotContainsString('private', $e->getMessage());
+            $this->assertFalse(is_resource($socket));
+        }
+    }
+
+    public function testNestedGetCannotResetTheKeyDownloadDeadline(): void
+    {
+        [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        [$nestedSocket, $nestedPeer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        foreach ([$peer, $nestedPeer] as $sender) {
+            fwrite($sender, "HTTP/1.1 200 OK\r\n\r\nCONTENT");
+            stream_socket_shutdown($sender, STREAM_SHUT_WR);
+        }
+        $client = new class ([$socket, $nestedSocket]) extends WebToPay_WebClient {
+            protected const KEY_DOWNLOAD_TIMEOUT = 0;
+
+            private array $sockets;
+
+            public function __construct(array $sockets)
+            {
+                $this->sockets = $sockets;
+            }
+
+            protected function openSocket(string $host, int $port, &$errno, &$errstr, float $timeout = 30)
+            {
+                return array_shift($this->sockets);
+            }
+
+            protected function getContentFromSocket($fp, string $out): string
+            {
+                if ($this->sockets) {
+                    $this->get('https://nested.example.com/content');
+                }
+
+                return parent::getContentFromSocket($fp, $out);
+            }
+        };
+
+        $this->expectException(WebToPayException::class);
+        $this->expectExceptionCode(WebToPayException::E_SERVICE);
+        $this->expectExceptionMessage('timed out (example.com)');
+        try {
+            $client->getKeyMaterial('https://example.com/keys');
+        } finally {
+            fclose($peer);
+            fclose($nestedPeer);
+        }
+    }
+
+    public function testEarlyEofWithIncompleteBodyIsAServiceError(): void
+    {
+        [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        fwrite($peer, "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nPARTIAL");
+        stream_socket_shutdown($peer, STREAM_SHUT_WR);
+
+        $this->expectException(WebToPayException::class);
+        $this->expectExceptionCode(WebToPayException::E_SERVICE);
+        $this->expectExceptionMessage('Incorrect HTTP response length from example.com');
+        try {
+            $this->clientWithSocket($socket)->getKeyMaterial('https://example.com/keys');
         } finally {
             fclose($peer);
         }
@@ -169,7 +260,7 @@ class WebToPay_WebClientTest extends TestCase
     {
         [$socket, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         $body = str_repeat('1234567890', 1000);
-        fwrite($peer, "HTTP/1.1 200 OK\r\n\r\n" . $body);
+        fwrite($peer, "HTTP/1.1 200 OK\r\nContent-Length: 10000\r\n\r\n" . $body);
         stream_socket_shutdown($peer, STREAM_SHUT_WR);
 
         $client = $this->getMockBuilder(WebToPay_WebClient::class)->onlyMethods(['openSocket'])->getMock();
@@ -289,7 +380,7 @@ class WebToPay_WebClientTest extends TestCase
         $this->expectExceptionMessage(
             'https://www.paysera.com/download/public.key did not answer HTTP 200: ' . $statusLine
         );
-        $this->webClientMock->getKeyMaterial('https://www.paysera.com/download/public.key');
+        $this->webClientMock->getKeyMaterial('https://www.paysera.com/download/public.key?token=private');
     }
 
     public function getResponsesWithoutHeaderSeparator(): iterable
@@ -312,7 +403,7 @@ class WebToPay_WebClientTest extends TestCase
             ->willReturn($content);
 
         $this->expectException(WebToPayException::class);
-        $this->expectExceptionCode(WebToPayException::E_INVALID);
+        $this->expectExceptionCode(WebToPayException::E_SERVICE);
         $this->expectExceptionMessage('Cannot read response from https://example.com');
         $this->webClientMock->get('https://example.com');
     }
