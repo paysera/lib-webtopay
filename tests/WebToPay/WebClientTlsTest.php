@@ -227,6 +227,13 @@ class WebToPay_WebClientTlsTest extends TestCase {
         }
     }
 
+    public function testGetCanOutlastTheKeyDownloadDeadline() {
+        $server = self::startServer('127.0.0.1', false);
+        $client = new WebToPay_WebClientTlsTest_ClientWithShortTimeout(null, false);
+
+        $this->assertSame('..........', $client->get('http://127.0.0.1:' . $server['port'] . '/slow'));
+    }
+
     public function testStreamStopsASlowResponseAtTheDownloadDeadline() {
         $this->assertSlowResponseTimesOut(false);
     }
@@ -321,7 +328,7 @@ class WebToPay_WebClientTlsTest extends TestCase {
      *
      * @return array
      */
-    private static function startServer($certificateName) {
+    private static function startServer($certificateName, $tls = true) {
         $directory = sys_get_temp_dir() . '/wtp-tls-' . uniqid();
         mkdir($directory);
         $config = $directory . '/openssl.cnf';
@@ -338,7 +345,7 @@ class WebToPay_WebClientTlsTest extends TestCase {
         openssl_pkey_export($key, $keyPem, null, $options);
         file_put_contents($directory . '/certificate.pem', $certificatePem);
         file_put_contents($directory . '/server.pem', $certificatePem . $keyPem);
-        file_put_contents($directory . '/server.php', self::getServerScript());
+        file_put_contents($directory . '/server.php', self::getServerScript($tls));
 
         $process = proc_open(
             'exec ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($directory . '/server.php') . ' '
@@ -367,10 +374,10 @@ class WebToPay_WebClientTlsTest extends TestCase {
     /**
      * @return string
      */
-    private static function getServerScript() {
+    private static function getServerScript($tls) {
         return '<?php
 $server = stream_socket_server(
-    "ssl://127.0.0.1:0",
+    "' . ($tls ? 'ssl' : 'tcp') . '://127.0.0.1:0",
     $errno,
     $errstr,
     STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,

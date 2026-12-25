@@ -50,6 +50,16 @@ class WebToPay_CallbackValidatorTest extends TestCase {
         }
     }
 
+    public function testNullSignaturesLeaveEncryptedDataUnsigned() {
+        $this->signer->expects($this->never())->method('checkSign');
+        $this->util->method('decodeSafeUrlBase64')->willReturn('ciphertext');
+        $this->util->expects($this->once())->method('decryptGCM')->willReturn('projectid=123');
+        $this->util->method('parseHttpQuery')->willReturn(array('projectid' => '123'));
+        $fields = array_fill_keys(array('ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'), null);
+        $data = $this->validator->validateAndParseData(array('data' => 'encoded') + $fields);
+        $this->assertSame('123', $data['projectid']);
+    }
+
     public function testSs3AndKeyIdAreTreatedAsSignatureFields() {
         $this->signer->expects($this->exactly(2))->method('checkSign')->will($this->returnValue(false));
         $this->util->expects($this->never())->method($this->anything());

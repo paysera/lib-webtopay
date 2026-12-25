@@ -9,6 +9,10 @@ class WebToPay_WebClient {
 
     const KEY_DOWNLOAD_TIMEOUT = 10;
 
+    const GET_CONNECT_TIMEOUT = 30;
+
+    const GET_TIMEOUT = 60;
+
     const CURL_TIMEOUT = 28;
     const CURL_PEER_VERIFICATION_FAILED = 51;
     const CURL_CA_VERIFICATION_FAILED = 60;
@@ -35,8 +39,8 @@ class WebToPay_WebClient {
         $https = $url['scheme'] === 'https';
         $host = ($https ? 'ssl://' : '') . $url['host'];
         $port = isset($url['port']) ? $url['port'] : ($https ? 443 : 80);
-        $deadline = microtime(true) + static::KEY_DOWNLOAD_TIMEOUT;
-        $fp = @fsockopen($host, $port, $errno, $errstr, self::CONNECT_TIMEOUT);
+        $deadline = microtime(true) + static::GET_TIMEOUT;
+        $fp = @fsockopen($host, $port, $errno, $errstr, self::GET_CONNECT_TIMEOUT);
         if (!$fp) {
             $message = stripos($errstr, 'timed out') !== false ? 'HTTP request timed out' : 'Cannot connect to ' . $url['host'];
             throw new WebToPayException($message, WebToPayException::E_SERVICE);

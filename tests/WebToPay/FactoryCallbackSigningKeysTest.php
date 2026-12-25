@@ -99,7 +99,9 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
         $factory = $this->createFactory(array(self::KEY_LIST_URL => $this->createKeyList('k1', $publicKey)));
 
-        $data = $factory->getCallbackValidator()->validateAndParseData($this->createSs4Callback($privateKey, 'k1'));
+        $callback = $this->createSs4Callback($privateKey, 'k1');
+        $callback += array('ss1' => null, 'ss2' => null, 'ss3' => null);
+        $data = $factory->getCallbackValidator()->validateAndParseData($callback);
 
         $this->assertSame('123', $data['projectid']);
         $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);

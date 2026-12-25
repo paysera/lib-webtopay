@@ -50,7 +50,7 @@ class WebToPay_CallbackValidator {
             throw new WebToPay_Exception_Callback('"data" parameter not found');
         }
         foreach (array('data', 'ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid') as $field) {
-            if (array_key_exists($field, $requestData) && !is_string($requestData[$field])) {
+            if (isset($requestData[$field]) && !is_string($requestData[$field])) {
                 throw new WebToPay_Exception_Callback('"' . $field . '" parameter must be a string');
             }
         }

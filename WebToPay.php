@@ -1210,7 +1210,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      */
     public function checkSign(array $request) {
         foreach (array('data', 'ss4', 'ss4_kid') as $field) {
-            if (!array_key_exists($field, $request)) {
+            if (!isset($request[$field])) {
                 $message = 'Missing callback field: ' . $field;
                 if ($field === 'ss4') {
                     $message .= '. Read Callback signatures in the README before changing Used documentation version to 4.0.';
@@ -1449,7 +1449,7 @@ class WebToPay_CallbackValidator {
             throw new WebToPay_Exception_Callback('"data" parameter not found');
         }
         foreach (array('data', 'ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid') as $field) {
-            if (array_key_exists($field, $requestData) && !is_string($requestData[$field])) {
+            if (isset($requestData[$field]) && !is_string($requestData[$field])) {
                 throw new WebToPay_Exception_Callback('"' . $field . '" parameter must be a string');
             }
         }
@@ -2704,6 +2704,10 @@ class WebToPay_WebClient {
 
     const KEY_DOWNLOAD_TIMEOUT = 10;
 
+    const GET_CONNECT_TIMEOUT = 30;
+
+    const GET_TIMEOUT = 60;
+
     const CURL_TIMEOUT = 28;
     const CURL_PEER_VERIFICATION_FAILED = 51;
     const CURL_CA_VERIFICATION_FAILED = 60;
@@ -2730,8 +2734,8 @@ class WebToPay_WebClient {
         $https = $url['scheme'] === 'https';
         $host = ($https ? 'ssl://' : '') . $url['host'];
         $port = isset($url['port']) ? $url['port'] : ($https ? 443 : 80);
-        $deadline = microtime(true) + static::KEY_DOWNLOAD_TIMEOUT;
-        $fp = @fsockopen($host, $port, $errno, $errstr, self::CONNECT_TIMEOUT);
+        $deadline = microtime(true) + static::GET_TIMEOUT;
+        $fp = @fsockopen($host, $port, $errno, $errstr, self::GET_CONNECT_TIMEOUT);
         if (!$fp) {
             $message = stripos($errstr, 'timed out') !== false ? 'HTTP request timed out' : 'Cannot connect to ' . $url['host'];
             throw new WebToPayException($message, WebToPayException::E_SERVICE);
