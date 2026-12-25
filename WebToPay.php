@@ -26,7 +26,7 @@ declare(strict_types=1);
  * @package    WebToPay
  * @author     EVP International
  * @license    http://www.gnu.org/licenses/lgpl.html
- * @version    3.1.5
+ * @version    4.0.0
  * @link       http://www.webtopay.com/
  */
 
@@ -38,7 +38,7 @@ class WebToPay
     /**
      * WebToPay Library version.
      */
-    public const VERSION = '3.1.8';
+    public const VERSION = '4.0.0';
 
     /**
      * Server URL where all requests should go.
@@ -86,8 +86,10 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function buildRequest(array $data): array
-    {
+    public static function buildRequest(
+        #[\SensitiveParameter]
+        array $data
+    ): array {
         self::checkRequiredParameters($data);
 
         $password = $data['sign_password'];
@@ -117,8 +119,11 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function redirectToPayment(array $data, bool $exit = false): void
-    {
+    public static function redirectToPayment(
+        #[\SensitiveParameter]
+        array $data,
+        bool $exit = false
+    ): void {
         self::checkRequiredParameters($data);
 
         $password = $data['sign_password'];
@@ -168,8 +173,10 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function buildRepeatRequest(array $data): array
-    {
+    public static function buildRepeatRequest(
+        #[\SensitiveParameter]
+        array $data
+    ): array {
         if (!isset($data['sign_password']) || !isset($data['projectid']) || !isset($data['orderid'])) {
             throw new WebToPayException('sign_password, projectid or orderid is not provided');
         }
@@ -204,9 +211,7 @@ class WebToPay
     }
 
     /**
-     * Parses request (query) data and validates its signature.
-     *
-     * @param array<string, string> $query usually $_GET
+     * @param array<string, mixed> $query
      * @param int|null $projectId
      * @param string|null $password
      *
@@ -216,8 +221,19 @@ class WebToPay
      * @throws WebToPay_Exception_Callback
      * @throws WebToPay_Exception_Configuration
      */
-    public static function validateAndParseData(array $query, ?int $projectId, ?string $password): array
-    {
+    public static function validateAndParseData(
+        array $query,
+        ?int $projectId,
+        #[\SensitiveParameter]
+        ?string $password
+    ): array {
+        WebToPay_CallbackValidator::validateRequestFields($query);
+        if (
+            WebToPay_CallbackValidator::hasSignatureField($query)
+            && WebToPay_Sign_SS4SignChecker::decodeSignature($query, new WebToPay_Util()) === ''
+        ) {
+            throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
+        }
         $factory = new WebToPay_Factory(
             [
                 WebToPay_Config::PARAM_PROJECT_ID => $projectId,
@@ -240,28 +256,41 @@ class WebToPay
      * @deprecated
      * @codeCoverageIgnore
      */
-    public static function smsAnswer(array $userData): void
-    {
+    public static function smsAnswer(
+        #[\SensitiveParameter]
+        array $userData
+    ): void {
         if (!isset($userData['id']) || !isset($userData['msg']) || !isset($userData['sign_password'])) {
             throw new WebToPay_Exception_Validation('id, msg and sign_password are required');
         }
 
         $smsId = $userData['id'];
+        if (is_string($smsId) && (string) (int) $smsId === $smsId) {
+            $smsId = (int) $smsId;
+        }
+        if (!is_int($smsId)) {
+            throw new WebToPay_Exception_Validation('Invalid SMS ID', WebToPayException::E_INVALID, 'id');
+        }
         $text = $userData['msg'];
         $password = $userData['sign_password'];
         $logFile = $userData['log'] ?? null;
+        $logEntry = 'SMS ANSWER id=' . rawurlencode((string) $smsId);
 
         try {
             $factory = new WebToPay_Factory([WebToPay_Config::PARAM_PASSWORD => $password]);
             $factory->getSmsAnswerSender()->sendAnswer($smsId, $text);
 
             if ($logFile) {
-                self::log('OK', 'SMS ANSWER ' . $smsId . ' ' . $text, $logFile);
+                self::log('OK', $logEntry, $logFile);
             }
 
         } catch (WebToPayException $e) {
             if ($logFile) {
-                self::log('ERR', 'SMS ANSWER ' . $e, $logFile);
+                $reason = [
+                    WebToPayException::E_SMS_ANSWER => 'SMS service rejected the answer',
+                    WebToPayException::E_SERVICE => 'SMS request failed, delivery unknown',
+                ][$e->getCode()] ?? 'SMS answer failed';
+                self::log('ERR', $logEntry . ' ' . get_class($e) . ' ' . $e->getCode() . ' ' . $reason, $logFile);
             }
             throw $e;
         }
@@ -320,8 +349,10 @@ class WebToPay
      *
      * @throws WebToPayException
      */
-    protected static function checkRequiredParameters(array $data): void
-    {
+    protected static function checkRequiredParameters(
+        #[\SensitiveParameter]
+        array $data
+    ): void {
         if (!isset($data['sign_password']) || !isset($data['projectid'])) {
             throw new WebToPayException('sign_password or projectid is not provided');
         }
@@ -389,6 +420,10 @@ class WebToPayException extends Exception
      */
     public const E_DEPRECATED_USAGE = 11;
 
+    public const E_UNKNOWN_KEY_ID = 12;
+
+    public const E_DECRYPTION = 13;
+
     protected ?string $fieldName = null;
 
     /**
@@ -414,8 +449,10 @@ class WebToPayException extends Exception
  */
 class WebToPay_RequestBuilder
 {
+    private const ORDER_ID_MAX_LENGTH = 40;
+
     private const REQUEST_SPECS = [
-        ['orderid', 40, true, ''],
+        ['orderid', self::ORDER_ID_MAX_LENGTH, true, ''],
         ['accepturl', 255, true, ''],
         ['cancelurl', 255, true, ''],
         ['callbackurl', 255, true, ''],
@@ -497,19 +534,18 @@ class WebToPay_RequestBuilder
     }
 
     /**
-     * Builds repeat request data array.
-     *
-     * This method checks all given data and generates correct request data
-     * array or raises WebToPayException on failure.
-     *
-     * @param int $orderId order id of repeated request
+     * @param int|string $orderId
      *
      * @return array<string, mixed>
      *
      * @throws WebToPayException
      */
-    public function buildRepeatRequest(int $orderId): array
+    public function buildRepeatRequest($orderId): array
     {
+        if ((!is_string($orderId) && !is_int($orderId)) || $orderId === '') {
+            throw new WebToPay_Exception_Validation('Invalid order ID', WebToPayException::E_INVALID, 'orderid');
+        }
+        $this->validateLength('orderid', (string) $orderId, self::ORDER_ID_MAX_LENGTH);
         $data['orderid'] = $orderId;
         $data['version'] = WebToPay::VERSION;
         $data['projectid'] = $this->projectId;
@@ -519,11 +555,11 @@ class WebToPay_RequestBuilder
     }
 
     /**
-     * Builds the full request url for a repeated request (including the protocol and the domain)
+     * @param int|string $orderId
      *
      * @throws WebToPayException
      */
-    public function buildRepeatRequestUrlFromOrderId(int $orderId): string
+    public function buildRepeatRequestUrlFromOrderId($orderId): string
     {
         $request = $this->buildRepeatRequest($orderId);
 
@@ -551,14 +587,7 @@ class WebToPay_RequestBuilder
             }
 
             if (!empty($data[$name])) {
-                if (strlen((string) $data[$name]) > $maxlen) {
-                    throw new WebToPay_Exception_Validation(sprintf(
-                        "'%s' value is too long (%d), %d characters allowed.",
-                        $name,
-                        strlen((string) $data[$name]),
-                        $maxlen
-                    ), WebToPayException::E_MAXLEN, $name);
-                }
+                $this->validateLength($name, (string) $data[$name], $maxlen);
 
                 if ($regexp !== ''  && !preg_match($regexp, (string) $data[$name])) {
                     throw new WebToPay_Exception_Validation(
@@ -568,6 +597,18 @@ class WebToPay_RequestBuilder
                     );
                 }
             }
+        }
+    }
+
+    private function validateLength(string $name, string $value, int $maxLength): void
+    {
+        $length = strlen($value);
+        if ($length > $maxLength) {
+            throw new WebToPay_Exception_Validation(
+                sprintf("'%s' value is too long (%d), %d characters allowed.", $name, $length, $maxLength),
+                WebToPayException::E_MAXLEN,
+                $name
+            );
         }
     }
 
@@ -590,634 +631,937 @@ class WebToPay_RequestBuilder
 }
 
 
-/**
- * Used to build a complete request URL.
- *
- * Class WebToPay_UrlBuilder
- */
-class WebToPay_UrlBuilder
+class WebToPay_Factory
 {
-    public const PLACEHOLDER_KEY = '[domain]';
+    /**
+     * @deprecated since 3.0.2
+     */
+    public const ENV_PRODUCTION = 'production';
+    /**
+     * @deprecated since 3.0.2
+     */
+    public const ENV_SANDBOX = 'sandbox';
 
-    protected WebToPay_Config $configuration;
+    /**
+     * @var array<string, mixed>
+     *
+     * @deprecated since 3.0.2
+     */
+    protected static array $defaultConfiguration = [
+        'routes' => [
+            self::ENV_PRODUCTION => [
+                'publicKey' => 'https://www.paysera.com/download/public.key',
+                'payment' => 'https://bank.paysera.com/pay/',
+                'paymentMethodList' => 'https://www.paysera.com/payment-methods/',
+                'smsAnswer' => 'https://bank.paysera.com/psms/respond/',
+            ],
+            self::ENV_SANDBOX => [
+                'publicKey' => 'https://sandbox.paysera.com/download/public.key',
+                'payment' => 'https://sandbox.paysera.com/pay/',
+                'paymentMethodList' => 'https://sandbox.paysera.com/payment-methods/',
+                'smsAnswer' => 'https://sandbox.paysera.com/psms/respond/',
+            ],
+        ],
+    ];
 
     protected string $environment;
 
-    /**
-     * @var array<string, string>
-     */
-    protected WebToPay_Routes $routes;
+    protected WebToPay_Config $configuration;
+
+    protected ?WebToPay_WebClient $webClient = null;
+
+    protected ?WebToPay_RequestBuilder $requestBuilder = null;
+
+    protected ?WebToPay_SmsAnswerSender $smsAnswerSender = null;
+
+    protected ?WebToPay_PaymentMethodListProvider $paymentMethodListProvider = null;
+
+    protected ?WebToPay_Util $util = null;
+
+    protected ?WebToPay_UrlBuilder $urlBuilder = null;
 
     /**
-     * @param WebToPay_Config $configuration
-     * @param string $environment
-     */
-    public function __construct(WebToPay_Config $configuration, string $environment)
-    {
-        $this->configuration = $configuration;
-        $this->environment = $environment;
-        $this->routes = $this->configuration->getRoutes();
-    }
-
-    public function getEnvironment(): string
-    {
-        return $this->environment;
-    }
-
-    /**
-     * Builds a complete request URL based on the provided parameters
+     * Constructs object.
+     * Configuration keys: projectId, password
+     * They are required only when some object being created needs them,
+     *     if they are not found at that moment - exception is thrown
      *
-     * @param array<string, mixed> $request
-     *
-     * @return string
+     * @param array<string, mixed> $configuration
      */
-    public function buildForRequest(array $request): string
+    public function __construct(array $configuration = [])
     {
-        return $this->createUrlFromRequestAndLanguage($request);
+        $this->environment = WebToPay_Config::PRODUCTION;
+        $this->configuration = new WebToPay_Config(
+            new WebToPay_EnvReader(),
+            $this->environment,
+            $configuration
+        );
     }
 
-    /**
-     * Builds a complete URL for payment list API
-     */
-    public function buildForPaymentsMethodList(int $projectId, ?string $amount, ?string $currency): string
+    public function useSandbox(bool $enableSandbox): self
     {
-        $route = $this->routes->getPaymentMethodListRoute();
-        $url =  $route . $projectId . '/currency:' . $currency;
-
-        if ($amount !== null && $amount !== '') {
-            $url .= '/amount:' . $amount;
+        $environment = $enableSandbox ? WebToPay_Config::SANDBOX : WebToPay_Config::PRODUCTION;
+        if ($this->environment !== $environment) {
+            $this->configuration->switchEnvironment($environment);
+            $this->environment = $environment;
+            $this->urlBuilder = null;
+            $this->requestBuilder = null;
+            $this->smsAnswerSender = null;
+            $this->paymentMethodListProvider = null;
         }
 
-        return $url;
+        return $this;
     }
 
     /**
-     * Builds a complete URL for Sms Answer
-     *
-     * @codeCoverageIgnore
+     * @throws WebToPayException
+     * @throws WebToPay_Exception_Configuration
      */
-    public function buildForSmsAnswer(): string
+    public function getCallbackValidator(): WebToPay_CallbackValidator
     {
-        return $this->routes->getSmsAnswerRoute();
+        if ($this->configuration->getProjectId() === null) {
+            throw new WebToPay_Exception_Configuration('You have to provide project ID');
+        }
+
+        return new WebToPay_CallbackValidator(
+            $this->configuration->getProjectId(),
+            $this->getSigner(),
+            $this->getUtil(),
+            $this->configuration->getPassword()
+        );
     }
 
     /**
-     * Build the URL to the public key
+     * Creates or gets request builder instance
+     *
+     * @throws WebToPay_Exception_Configuration
      */
-    public function buildForPublicKey(): string
+    public function getRequestBuilder(): WebToPay_RequestBuilder
     {
-        return $this->routes->getPublicKeyRoute();
+        if ($this->requestBuilder === null) {
+            if ($this->configuration->getPassword() === null) {
+                throw new WebToPay_Exception_Configuration('You have to provide project password to sign request');
+            }
+            if ($this->configuration->getProjectId() === null) {
+                throw new WebToPay_Exception_Configuration('You have to provide project ID');
+            }
+            $this->requestBuilder = new WebToPay_RequestBuilder(
+                $this->configuration->getProjectId(),
+                $this->configuration->getPassword(),
+                $this->getUtil(),
+                $this->getUrlBuilder()
+            );
+        }
+
+        return $this->requestBuilder;
+    }
+
+    public function getUrlBuilder(): WebToPay_UrlBuilder
+    {
+        if ($this->urlBuilder === null) {
+            $this->urlBuilder = new WebToPay_UrlBuilder(
+                $this->configuration,
+                $this->environment
+            );
+        }
+
+        return $this->urlBuilder;
     }
 
     /**
-     * Creates a URL from the request and data provided.
+     * Creates or gets SMS answer sender instance
      *
-     * @param array<string, mixed> $request
-     *
-     * @return string
+     * @throws WebToPay_Exception_Configuration
      */
-    protected function createUrlFromRequestAndLanguage(array $request): string
+    public function getSmsAnswerSender(): WebToPay_SmsAnswerSender
     {
-        $url = $this->getPaymentUrl() . '?' . http_build_query($request, '', '&');
+        if ($this->smsAnswerSender === null) {
+            if ($this->configuration->getPassword() === null) {
+                throw new WebToPay_Exception_Configuration('You have to provide project password');
+            }
+            $this->smsAnswerSender = new WebToPay_SmsAnswerSender(
+                $this->configuration->getPassword(),
+                $this->getWebClient(),
+                $this->getUrlBuilder()
+            );
+        }
 
-        return preg_replace('/[\r\n]+/is', '', $url) ?? '';
+        return $this->smsAnswerSender;
     }
 
     /**
-     * Returns payment URL. Argument is same as lang parameter in request data
+     * Creates or gets payment list provider instance
      *
-     * @return string
+     * @throws WebToPayException
+     * @throws WebToPay_Exception_Configuration
      */
-    public function getPaymentUrl(): string
+    public function getPaymentMethodListProvider(): WebToPay_PaymentMethodListProvider
     {
-        return $this->routes->getPaymentRoute();
+        if ($this->paymentMethodListProvider === null) {
+            if ($this->configuration->getProjectId() === null) {
+                throw new WebToPay_Exception_Configuration('You have to provide project ID');
+            }
+            $this->paymentMethodListProvider = new WebToPay_PaymentMethodListProvider(
+                $this->configuration->getProjectId(),
+                $this->getWebClient(),
+                $this->getUrlBuilder()
+            );
+        }
+
+        return $this->paymentMethodListProvider;
+    }
+
+    /**
+     * @throws WebToPay_Exception_Configuration
+     * @throws WebToPayException
+     */
+    protected function getSigner(): WebToPay_Sign_SignCheckerInterface
+    {
+        if (!WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
+            throw new WebToPay_Exception_Configuration('The OpenSSL extension is required to check callback signatures');
+        }
+
+        return WebToPay_Sign_SS4SignChecker::createFromKeyList(
+            $this->getWebClient()->getKeyMaterial($this->getUrlBuilder()->buildForCallbackSigningKeys()),
+            $this->getUtil()
+        );
+    }
+
+    /**
+     * Creates or gets web client instance
+     */
+    protected function getWebClient(): WebToPay_WebClient
+    {
+        if ($this->webClient === null) {
+            $this->webClient = new WebToPay_WebClient();
+        }
+
+        return $this->webClient;
+    }
+
+    /**
+     * Creates or gets util instance
+     *
+     * @throws WebToPay_Exception_Configuration
+     */
+    protected function getUtil(): WebToPay_Util
+    {
+        if ($this->util === null) {
+            $this->util = new WebToPay_Util();
+        }
+
+        return $this->util;
     }
 }
 
 
 /**
- * Loads data about payment methods and constructs payment method list object from that data
- * You need SimpleXML support to use this feature
+ * Utility class
  */
-class WebToPay_PaymentMethodListProvider
+class WebToPay_Util
 {
+    public const GCM_CIPHER = 'aes-256-gcm';
+    public const GCM_AUTH_KEY_LENGTH = 16;
+
+    /**
+     * Decodes url-safe-base64 encoded string
+     * Url-safe-base64 is same as base64, but + is replaced to - and / to _
+     */
+    public function decodeSafeUrlBase64(string $encodedText): string
+    {
+        return (string) base64_decode(strtr($encodedText, '-_', '+/'), true);
+    }
+
+    /**
+     * Encodes string to url-safe-base64
+     * Url-safe-base64 is same as base64, but + is replaced to - and / to _
+     */
+    public function encodeSafeUrlBase64(string $text): string
+    {
+        return strtr(base64_encode($text), '+/', '-_');
+    }
+
+    public function decryptGCM(
+        string $stringToDecrypt,
+        #[\SensitiveParameter]
+        string $key
+    ): ?string {
+        $ivLength = (int) openssl_cipher_iv_length(self::GCM_CIPHER);
+        if (strlen($stringToDecrypt) < $ivLength + self::GCM_AUTH_KEY_LENGTH) {
+            return null;
+        }
+        $iv = substr($stringToDecrypt, 0, $ivLength);
+        $ciphertext = substr($stringToDecrypt, $ivLength, -self::GCM_AUTH_KEY_LENGTH);
+        $tag = substr($stringToDecrypt, -self::GCM_AUTH_KEY_LENGTH);
+
+        $decryptedText = openssl_decrypt(
+            $ciphertext,
+            self::GCM_CIPHER,
+            $key,
+            OPENSSL_RAW_DATA,
+            $iv,
+            $tag
+        );
+
+        return $decryptedText === false ? null : $decryptedText;
+    }
+
+    /**
+     * Parses HTTP query to array
+     *
+     * @param string $query
+     *
+     * @return array<int|string, mixed>
+     */
+    public function parseHttpQuery(string $query): array
+    {
+        $params = [];
+        parse_str($query, $params);
+
+        return $params;
+    }
+}
+
+
+/**
+ * Interface for sign checker
+ */
+interface WebToPay_Sign_SignCheckerInterface
+{
+    /**
+     * Checks whether request is signed properly
+     *
+     * @param array<string, mixed> $request
+     *
+     * @return boolean
+     */
+    public function checkSign(array $request): bool;
+}
+
+
+/**
+ * Checks SS2 signature. Depends on SSL functions
+ */
+class WebToPay_Sign_SSOpenSslSignChecker implements WebToPay_Sign_SignCheckerInterface
+{
+    public const SIGN_TYPE_TO_HASH_ALGO_MAP = [
+        'ss2' => OPENSSL_ALGO_SHA1,
+        'ss3' => OPENSSL_ALGO_SHA256,
+    ];
+    protected string $publicKey;
+
+    protected WebToPay_Util $util;
+
+    /**
+     * Constructs object
+     */
+    public function __construct(string $publicKey, WebToPay_Util $util)
+    {
+        $this->publicKey = $publicKey;
+        $this->util = $util;
+    }
+
+    /**
+     * Checks signature
+     *
+     * @param array<string, mixed> $request
+     *
+     * @return bool
+     *
+     * @throws WebToPay_Exception_Callback
+     */
+    public function checkSign(array $request): bool
+    {
+        $signTypeKeysAvailable = array_intersect(
+            array_keys(self::SIGN_TYPE_TO_HASH_ALGO_MAP),
+            array_keys($request)
+        );
+        if (!isset($request['data']) || count($signTypeKeysAvailable) === 0) {
+            throw new WebToPay_Exception_Callback('Not enough parameters in callback. Possible version mismatch');
+        }
+
+        $signTypeKey = end($signTypeKeysAvailable);
+        $ssValue = $this->util->decodeSafeUrlBase64($request[$signTypeKey]);
+        $ok = openssl_verify(
+            $request['data'],
+            $ssValue,
+            $this->publicKey,
+            self::SIGN_TYPE_TO_HASH_ALGO_MAP[$signTypeKey]
+        );
+
+        if ($ok !== 1) {
+            $error = openssl_error_string();
+            if ($error !== false) {
+                throw new WebToPay_Exception_Callback('OpenSLL ' . strtoupper($signTypeKey) . ' sign check error: ' . $error);
+            }
+        }
+
+        return $ok === 1;
+    }
+}
+
+
+/**
+ * Sign checker which checks SS1 signature. SS1 does not depend on SSL functions
+ */
+class WebToPay_Sign_SS1SignChecker implements WebToPay_Sign_SignCheckerInterface
+{
+    protected string $projectPassword;
+
+    /**
+     * Constructs object
+     */
+    public function __construct(string $projectPassword)
+    {
+        $this->projectPassword = $projectPassword;
+    }
+
+    /**
+     * Check for SS1, which is not depend on openssl functions.
+     *
+     * @param array<string, mixed> $request
+     *
+     * @return bool
+     *
+     * @throws WebToPay_Exception_Callback
+     */
+    public function checkSign(array $request): bool
+    {
+        if (!isset($request['data']) || !isset($request['ss1'])) {
+            throw new WebToPay_Exception_Callback('Not enough parameters in callback. Possible version mismatch');
+        }
+
+        return md5($request['data'] . $this->projectPassword) === $request['ss1'];
+    }
+}
+
+
+/**
+ * @since 4.0.0
+ */
+class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
+{
+    public const RSA_ALGORITHMS = [
+        'RS256' => OPENSSL_ALGO_SHA256,
+        'RS384' => OPENSSL_ALGO_SHA384,
+        'RS512' => OPENSSL_ALGO_SHA512,
+    ];
+
+    public const EC_ALGORITHMS = [
+        'ES256' => [OPENSSL_ALGO_SHA256, 'prime256v1'],
+        'ES384' => [OPENSSL_ALGO_SHA384, 'secp384r1'],
+    ];
+
+    protected const MINIMUM_RSA_BITS = 3072;
+
+    protected const KEY_ID_PATTERN = '/^[A-Za-z0-9._-]{1,64}$/D';
+
+    protected const PEM_PUBLIC_KEY_PREFIX = '-----BEGIN PUBLIC KEY-----';
+
+    /**
+     * @var array<string, array{alg: string, public_key: resource|OpenSSLAsymmetricKey}|null>
+     */
+    protected array $keysById = [];
+
+    protected WebToPay_Util $util;
+
+    /**
+     * @param array<string, array<string, mixed>> $keysById
+     */
+    public function __construct(array $keysById, WebToPay_Util $util)
+    {
+        $this->util = $util;
+        foreach ($keysById as $keyId => $key) {
+            $publicKey = $this->loadPublicKey($key);
+            $this->keysById[$keyId] = $publicKey === false
+                ? null
+                : ['alg' => $key['alg'], 'public_key' => $publicKey];
+        }
+    }
+
+    /**
+     * @throws WebToPayException
+     */
+    public static function createFromKeyList(string $keyListJson, WebToPay_Util $util): self
+    {
+        $keyList = json_decode($keyListJson);
+        if (!is_object($keyList) || !is_array($keyList->keys ?? null)) {
+            throw new WebToPayException('Cannot read the callback signing key list', WebToPayException::E_SERVICE);
+        }
+
+        $keysById = [];
+        foreach ($keyList->keys as $key) {
+            if (!is_string($key->kid ?? null) || preg_match(self::KEY_ID_PATTERN, $key->kid) !== 1) {
+                continue;
+            }
+            $keysById[$key->kid] = isset($keysById[$key->kid]) ? [] : (array) $key;
+        }
+
+        $checker = new self($keysById, $util);
+        if (!array_filter($checker->keysById)) {
+            throw new WebToPayException('No usable key in the callback signing key list', WebToPayException::E_SERVICE);
+        }
+
+        return $checker;
+    }
+
+    /**
+     * @param array<string, mixed> $request
+     *
+     * @throws WebToPayException
+     */
+    public static function decodeSignature(array $request, WebToPay_Util $util): string
+    {
+        foreach (['data', 'ss4', 'ss4_kid'] as $field) {
+            if (!isset($request[$field])) {
+                $message = 'Missing callback field: ' . $field;
+                if ($field === 'ss4') {
+                    $message .= '. Read Callback signatures in the README before changing Used documentation version to 4.0.';
+                }
+                throw new WebToPay_Exception_Callback($message);
+            }
+            if (!is_string($request[$field]) || $request[$field] === '') {
+                throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
+            }
+        }
+
+        if (preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) !== 1) {
+            throw new WebToPay_Exception_Callback('Malformed callback signing key id');
+        }
+
+        return preg_match('/\s/', $request['ss4']) ? '' : $util->decodeSafeUrlBase64($request['ss4']);
+    }
+
+    /**
+     * @param array<string, mixed> $request
+     */
+    public function checkSign(array $request): bool
+    {
+        $signature = self::decodeSignature($request, $this->util);
+        if ($signature === '') {
+            return false;
+        }
+        $key = $this->keysById[$request['ss4_kid']] ?? null;
+        if ($key === null) {
+            if (array_key_exists($request['ss4_kid'], $this->keysById)) {
+                throw new WebToPayException('Unusable callback signing key', WebToPayException::E_SERVICE);
+            }
+            throw new WebToPay_Exception_Callback(
+                'Unknown callback signing key id: ' . $request['ss4_kid'],
+                WebToPayException::E_UNKNOWN_KEY_ID
+            );
+        }
+
+        $ok = openssl_verify(
+            $request['data'],
+            $signature,
+            $key['public_key'],
+            $this->getAlgorithm($key['alg'])
+        );
+
+        return $ok === 1;
+    }
+
+    /**
+     * @param array<string, mixed> $key
+     *
+     * @return resource|OpenSSLAsymmetricKey|false
+     */
+    protected function loadPublicKey(array $key)
+    {
+        if (
+            !is_string($key['alg'] ?? null)
+            || !is_string($key['public_key'] ?? null)
+            || strpos($key['public_key'], self::PEM_PUBLIC_KEY_PREFIX) !== 0
+        ) {
+            return false;
+        }
+        $publicKey = openssl_pkey_get_public($key['public_key']);
+        $details = $publicKey !== false ? openssl_pkey_get_details($publicKey) : false;
+        if ($details === false || !$this->matchesAlgorithm($details, $key['alg'])) {
+            return false;
+        }
+
+        return $publicKey;
+    }
+
+    /**
+     * @param array<string, mixed> $details
+     */
+    protected function matchesAlgorithm(array $details, string $algorithm): bool
+    {
+        if (isset(self::RSA_ALGORITHMS[$algorithm])) {
+            return $details['type'] === OPENSSL_KEYTYPE_RSA && $details['bits'] >= self::MINIMUM_RSA_BITS;
+        }
+
+        if (isset(self::EC_ALGORITHMS[$algorithm])) {
+            return $details['type'] === OPENSSL_KEYTYPE_EC
+                && ($details['ec']['curve_name'] ?? null) === self::EC_ALGORITHMS[$algorithm][1];
+        }
+
+        return false;
+    }
+
+    protected function getAlgorithm(string $algorithm): int
+    {
+        return self::RSA_ALGORITHMS[$algorithm] ?? self::EC_ALGORITHMS[$algorithm][0];
+    }
+}
+
+
+/**
+ * Parses and validates callbacks
+ */
+class WebToPay_CallbackValidator
+{
+    private const SIGNATURE_FIELDS = ['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'];
+
+    protected WebToPay_Sign_SignCheckerInterface $signer;
+
+    protected WebToPay_Util $util;
+
     protected int $projectId;
 
-    protected WebToPay_WebClient $webClient;
-
-    /**
-     * Holds constructed method lists by currency
-     *
-     * @var WebToPay_PaymentMethodList[]
-     */
-    protected array $methodListCache = [];
-
-    /**
-     * Builds various request URLs
-     */
-    protected WebToPay_UrlBuilder $urlBuilder;
+    protected ?string $password;
 
     /**
      * Constructs object
      *
-     * @throws WebToPayException if SimpleXML is not available
+     * @param integer $projectId
+     * @param WebToPay_Sign_SignCheckerInterface $signer
+     * @param WebToPay_Util $util
+     * @param string|null $password
      */
     public function __construct(
         int $projectId,
-        WebToPay_WebClient $webClient,
-        WebToPay_UrlBuilder $urlBuilder
+        WebToPay_Sign_SignCheckerInterface $signer,
+        WebToPay_Util $util,
+        #[\SensitiveParameter]
+        ?string $password = null
     ) {
+        $this->signer = $signer;
+        $this->util = $util;
         $this->projectId = $projectId;
-        $this->webClient = $webClient;
-        $this->urlBuilder = $urlBuilder;
+        $this->password = $password;
+    }
 
-        if (!WebToPay_Functions::function_exists('simplexml_load_string')) {
-            throw new WebToPayException('You have to install libxml to use payment methods API');
+    /**
+     * @param array<string, mixed> $requestData
+     * @throws WebToPay_Exception_Callback
+     */
+    public static function validateRequestFields(array $requestData): void
+    {
+        if (!isset($requestData['data'])) {
+            throw new WebToPay_Exception_Callback('"data" parameter not found');
+        }
+        foreach (['data', ...self::SIGNATURE_FIELDS] as $field) {
+            if (isset($requestData[$field]) && !is_string($requestData[$field])) {
+                throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
+            }
         }
     }
 
     /**
-     * Gets payment method list for specified currency
+     * @param array<string, mixed> $requestData
+     * @return array<string, string>
+     * @throws WebToPayException
+     * @throws WebToPay_Exception_Callback
+     */
+    public function validateAndParseData(array $requestData): array
+    {
+        self::validateRequestFields($requestData);
+        $data = $requestData['data'];
+
+        if (self::hasSignatureField($requestData)) {
+            if (!$this->signer->checkSign($requestData)) {
+                throw new WebToPay_Exception_Callback(
+                    sprintf(
+                        'Invalid sign parameters, check $_GET length limit. Sign checker: %s',
+                        get_class($this->signer)
+                    )
+                );
+            }
+
+            $queryString = $this->util->decodeSafeUrlBase64($data);
+        } else {
+            if ($this->password === null || $this->password === '') {
+                throw new WebToPay_Exception_Configuration('You have to provide project password');
+            }
+
+            $queryString = $this->util->decryptGCM(
+                $this->util->decodeSafeUrlBase64($data),
+                $this->password
+            );
+
+            if (null === $queryString) {
+                throw new WebToPay_Exception_Callback(
+                    'Callback data decryption failed. No signature fields received. For signed callbacks forward ss4 and ss4_kid.',
+                    WebToPayException::E_DECRYPTION
+                );
+            }
+        }
+        $request = $this->util->parseHttpQuery($queryString);
+
+        if (!isset($request['projectid'])) {
+            throw new WebToPay_Exception_Callback(
+                'Project ID not provided in callback',
+                WebToPayException::E_INVALID
+            );
+        }
+
+        if ((string) $request['projectid'] !== (string) $this->projectId) {
+            throw new WebToPay_Exception_Callback(
+                sprintf('Bad projectid: %s, should be: %s', $request['projectid'], $this->projectId),
+                WebToPayException::E_INVALID
+            );
+        }
+
+        if (!isset($request['type']) || !in_array($request['type'], ['micro', 'macro'], true)) {
+            $micro = (
+                isset($request['to'])
+                && isset($request['from'])
+                && isset($request['sms'])
+            );
+            $request['type'] = $micro ? 'micro' : 'macro';
+        }
+
+        return $request;
+    }
+
+    /**
+     * @param array<string, mixed> $requestData
+     */
+    public static function hasSignatureField(array $requestData): bool
+    {
+        foreach (self::SIGNATURE_FIELDS as $field) {
+            if (isset($requestData[$field]) && $requestData[$field] !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Checks data to have all the same parameters provided in expected array
+     *
+     * @param array<string, string> $data
+     * @param array<string, string> $expected
      *
      * @throws WebToPayException
      */
-    public function getPaymentMethodList(?float $amount, ?string $currency): WebToPay_PaymentMethodList
+    public function checkExpectedFields(array $data, array $expected): void
     {
-        if (!isset($this->methodListCache[$currency])) {
-            $xmlAsString = $this->webClient->get(
-                $this->urlBuilder->buildForPaymentsMethodList($this->projectId, (string) $amount, $currency)
-            );
-            $useInternalErrors = libxml_use_internal_errors(false);
-            $rootNode = simplexml_load_string($xmlAsString);
-            libxml_clear_errors();
-            libxml_use_internal_errors($useInternalErrors);
-            if (!$rootNode) {
-                throw new WebToPayException('Unable to load XML from remote server');
+        foreach ($expected as $key => $value) {
+            $passedValue = $data[$key] ?? null;
+            // there should be non-strict comparison here
+            if ($passedValue != $value) {
+                throw new WebToPayException(
+                    sprintf('Field %s is not as expected (expected %s, got %s)', $key, $value, $passedValue)
+                );
             }
-            $methodList = new WebToPay_PaymentMethodList($this->projectId, $currency);
-            $methodList->fromXmlNode($rootNode);
-            $this->methodListCache[$currency] = $methodList;
-        }
-
-        return $this->methodListCache[$currency];
-    }
-}
-
-
-/**
- * The class is used for manipulating with behavior of functions in the global namespace.
- * It is used for testing purposes. No payload.
- *
- * @codeCoverageIgnore
- */
-class WebToPay_Functions
-{
-    public static function function_exists(string $functionName): bool
-    {
-        return \function_exists($functionName);
-    }
-
-    public static function headers_sent(): bool
-    {
-        return \headers_sent();
-    }
-}
-
-
-/**
- * Raised on validation error in passed data when building the request
- */
-class WebToPay_Exception_Validation extends WebToPayException
-{
-    public function __construct(
-        string $message,
-        int $code = 0,
-        ?string $field = null,
-        ?Exception $previousException = null
-    ) {
-        parent::__construct($message, $code, $previousException);
-        if ($field) {
-            $this->setField($field);
         }
     }
 }
 
 
 /**
- * Raised on error in callback
+ * Class to hold information about payment method
  */
-class WebToPay_Exception_Callback extends WebToPayException
+class WebToPay_PaymentMethod
 {
-}
+    /**
+     * Assigned key for this payment method
+     */
+    protected string $key;
 
+    protected ?int $minAmount;
 
-/**
- * Raised if configuration is incorrect
- */
-class WebToPay_Exception_Configuration extends WebToPayException
-{
-}
+    protected ?int $maxAmount;
 
+    protected ?string $currency;
 
-/**
- * Sends answer to SMS payment if it was not provided with response to callback
- */
-class WebToPay_SmsAnswerSender
-{
-    protected string $password;
+    /**
+     * Logo url list by language. Usually logo is same for all languages, but exceptions exist
+     *
+     * @var array<string, string>
+     */
+    protected array $logoList;
 
-    protected WebToPay_WebClient $webClient;
+    /**
+     * Title list by language
+     *
+     * @var array<string, string>
+     */
+    protected array $titleTranslations;
 
-    protected WebToPay_UrlBuilder $urlBuilder;
+    /**
+     * Default language to use for titles
+     */
+    protected string $defaultLanguage;
+
+    protected bool $isIban;
+
+    protected ?string $baseCurrency;
 
     /**
      * Constructs object
+     *
+     * @param string $key
+     * @param integer|null $minAmount
+     * @param integer|null $maxAmount
+     * @param string|null $currency
+     * @param array<string, string> $logoList
+     * @param array<string, string> $titleTranslations
+     * @param string $defaultLanguage
+     * @param bool $isIban
+     * @param string|null $baseCurrency
      */
-    public function __construct(string $password, WebToPay_WebClient $webClient, WebToPay_UrlBuilder $urlBuilder)
-    {
-        $this->password = $password;
-        $this->webClient = $webClient;
-        $this->urlBuilder = $urlBuilder;
+    public function __construct(
+        string $key,
+        ?int $minAmount,
+        ?int $maxAmount,
+        ?string $currency,
+        array $logoList = [],
+        array $titleTranslations = [],
+        string $defaultLanguage = 'lt',
+        bool $isIban = false,
+        ?string $baseCurrency = null
+    ) {
+        $this->key = $key;
+        $this->minAmount = $minAmount;
+        $this->maxAmount = $maxAmount;
+        $this->currency = $currency;
+        $this->logoList = $logoList;
+        $this->titleTranslations = $titleTranslations;
+        $this->setDefaultLanguage($defaultLanguage);
+        $this->setIsIban($isIban);
+        $this->setBaseCurrency($baseCurrency);
     }
 
     /**
-     * Sends answer by sms ID get from callback. Answer can be sent only if it was not provided
-     * when responding to the callback
+     * Sets default language for titles.
+     * Returns itself for fluent interface
+     */
+    public function setDefaultLanguage(string $language): WebToPay_PaymentMethod
+    {
+        $this->defaultLanguage = $language;
+
+        return $this;
+    }
+
+    /**
+     * Gets default language for titles
+     */
+    public function getDefaultLanguage(): string
+    {
+        return $this->defaultLanguage;
+    }
+
+    /**
+     * Get assigned payment method key
+     */
+    public function getKey(): string
+    {
+        return $this->key;
+    }
+
+    /**
+     * Gets logo url for this payment method. Uses specified language or default one.
+     * If logotype is not found for specified language, null is returned.
+     */
+    public function getLogoUrl(?string $languageCode = null): ?string
+    {
+        if ($languageCode !== null && isset($this->logoList[$languageCode])) {
+            return $this->logoList[$languageCode];
+        } elseif (isset($this->logoList[$this->defaultLanguage])) {
+            return $this->logoList[$this->defaultLanguage];
+        } else {
+            return null;
+        }
+    }
+
+    /**
+     * Gets title for this payment method. Uses specified language or default one.
+     */
+    public function getTitle(?string $languageCode = null): string
+    {
+        if ($languageCode !== null && isset($this->titleTranslations[$languageCode])) {
+            return $this->titleTranslations[$languageCode];
+        } elseif (isset($this->titleTranslations[$this->defaultLanguage])) {
+            return $this->titleTranslations[$this->defaultLanguage];
+        } else {
+            return $this->key;
+        }
+    }
+
+    /**
+     * Checks if this payment method can be used for specified amount.
+     * Throws exception if currency checked is not the one, for which payment method list was downloaded.
      *
      * @throws WebToPayException
-     *
-     * @codeCoverageIgnore
      */
-    public function sendAnswer(int $smsId, string $text): void
+    public function isAvailableForAmount(int $amount, string $currency): bool
     {
-        $content = $this->webClient->get($this->urlBuilder->buildForSmsAnswer(), [
-            'id' => $smsId,
-            'msg' => $text,
-            'transaction' => md5($this->password . '|' . $smsId),
-        ]);
-
-        if (strpos($content, 'OK') !== 0) {
+        if ($this->currency !== $currency) {
             throw new WebToPayException(
-                sprintf('Error: %s', $content),
-                WebToPayException::E_SMS_ANSWER
+                'Currencies does not match. You have to get payment types for the currency you are checking. Given currency: '
+                    . $currency . ', available currency: ' . $this->currency
             );
         }
-    }
-}
 
-
-/**
- * A helper tool for reading environment variables
- *
- * @since 3.1.0
- */
-class WebToPay_EnvReader
-{
-    /**
-     * @param string $key
-     * @param string|null $default
-     * @return string|null
-     */
-    public function getAsString(string $key, ?string $default = null): ?string
-    {
-        if (!empty($_ENV[$key])) {
-            return (string)$_ENV[$key];
-        }
-
-        $value = (string)getenv($key);
-
-        return !empty($value)
-            ? $value
-            : $default;
-    }
-}
-
-
-/**
- * Initializes configurations for WebToPay and WebToPay_Factory
- *
- * @since 3.1.0
- */
-class WebToPay_Config
-{
-    public const PRODUCTION = 'production';
-
-    public const SANDBOX = 'sandbox';
-
-    public const PARAM_PROJECT_ID = 'projectId';
-
-    public const PARAM_PASSWORD = 'password';
-
-    public const PARAM_PAY_URL = 'payUrl';
-
-    public const PARAM_PAYSERA_PAY_URL = 'payseraPayUrl';
-
-    public const PARAM_XML_URL = 'xmlUrl';
-
-    public const PARAM_ROUTES = 'routes';
-
-    protected const ENV_VAR_PAY_URL = 'PAY_URL';
-
-    protected const ENV_VAR_PAYSERA_PAY_URL = 'PAYSERA_PAY_URL';
-
-    protected const ENV_VAR_XML_URL = 'XML_URL';
-
-    protected const PARAMS_TO_ENV_VARS_MAP = [
-        self::PARAM_PROJECT_ID => null,
-        self::PARAM_PASSWORD => null,
-        self::PARAM_PAY_URL => self::ENV_VAR_PAY_URL,
-        self::PARAM_PAYSERA_PAY_URL => self::ENV_VAR_PAYSERA_PAY_URL,
-        self::PARAM_XML_URL => self::ENV_VAR_XML_URL,
-    ];
-
-    protected const DEFAULT_VALUES = [
-        self::PARAM_PROJECT_ID => null,
-        self::PARAM_PASSWORD => null,
-        self::PARAM_PAY_URL => 'https://bank.paysera.com/pay/',
-        self::PARAM_PAYSERA_PAY_URL => 'https://bank.paysera.com/pay/',
-        self::PARAM_XML_URL => 'https://www.paysera.com/payment-methods/',
-    ];
-
-    protected const DEFAULT_ROUTES = [
-        self::PRODUCTION => [
-            WebToPay_Routes::ROUTE_PUBLIC_KEY => 'https://www.paysera.com/download/public.key',
-            WebToPay_Routes::ROUTE_PAYMENT => 'https://bank.paysera.com/pay/',
-            WebToPay_Routes::ROUTE_PAYMENT_METHOD_LIST => 'https://www.paysera.com/payment-methods/',
-            WebToPay_Routes::ROUTE_SMS_ANSWER => 'https://bank.paysera.com/psms/respond/',
-        ],
-        self::SANDBOX => [
-            WebToPay_Routes::ROUTE_PUBLIC_KEY => 'https://sandbox.paysera.com/download/public.key',
-            WebToPay_Routes::ROUTE_PAYMENT => 'https://sandbox.paysera.com/pay/',
-            WebToPay_Routes::ROUTE_PAYMENT_METHOD_LIST => 'https://sandbox.paysera.com/payment-methods/',
-            WebToPay_Routes::ROUTE_SMS_ANSWER => 'https://sandbox.paysera.com/psms/respond/',
-        ],
-    ];
-
-    private WebToPay_EnvReader $envReader;
-
-    protected string $environment = self::PRODUCTION;
-
-    protected array $customParams = [];
-
-    protected ?int $projectId = null;
-
-    protected ?string $password = null;
-
-    /**
-     * Server URL where all requests should go.
-     */
-    protected string $payUrl;
-
-    /**
-     * Server URL where all non-lithuanian language requests should go.
-     */
-    protected string $payseraPayUrl;
-
-    /**
-     * Server URL where we can get XML with payment method data.
-     */
-    protected string $xmlUrl;
-
-    protected WebToPay_Routes $routes;
-
-    public function __construct(
-        WebToPay_EnvReader $envReader,
-        string $environment = self::PRODUCTION,
-        array  $customParams = []
-    ) {
-        $this->envReader = $envReader;
-        $this->environment = $environment;
-        $this->customParams = $customParams;
-
-        $this->initConfig();
-    }
-
-    public function getProjectId(): ?int
-    {
-        return $this->projectId;
-    }
-
-    public function getPassword(): ?string
-    {
-        return $this->password;
-    }
-
-    public function getPayUrl(): string
-    {
-        return $this->payUrl;
-    }
-
-    public function getPayseraPayUrl(): string
-    {
-        return $this->payseraPayUrl;
-    }
-
-    public function getXmlUrl(): string
-    {
-        return $this->xmlUrl;
-    }
-
-    public function getRoutes(): WebToPay_Routes
-    {
-        return $this->routes;
-    }
-
-    public function switchEnvironment(string $environment): void
-    {
-        $this->environment = $environment;
-        $this->initRoutes();
-    }
-
-    protected function initConfig(): void
-    {
-        foreach (self::PARAMS_TO_ENV_VARS_MAP as $targetProperty => $envName) {
-            $this->initProperty($targetProperty, $envName);
-        }
-
-        $this->initRoutes();
-    }
-
-    protected function initRoutes(): void
-    {
-        $this->routes = new WebToPay_Routes(
-            $this->envReader,
-            $this->environment,
-            static::DEFAULT_ROUTES[$this->environment] ?? [],
-            $this->customParams[static::PARAM_ROUTES] ?? [],
+        return (
+            ($this->minAmount === null || $amount >= $this->minAmount)
+            && ($this->maxAmount === null || $amount <= $this->maxAmount)
         );
     }
 
-    protected function initProperty(string $targetProperty, ?string $envName): void
+    /**
+     * Returns min amount for this payment method. If no min amount is specified, returns empty string.
+     */
+    public function getMinAmountAsString(): string
     {
-        if (!property_exists($this, $targetProperty)) {
-            return;
-        }
-
-        if ($this->initCustomVar($targetProperty)) {
-            return;
-        }
-
-        if ($envName === null) {
-            return;
-        }
-
-        $this->initEnvVar($envName, $targetProperty);
+        return $this->minAmount === null ? '' : ($this->minAmount . ' ' . $this->currency);
     }
-
-    protected function initCustomVar($targetProperty): bool
-    {
-        if (!empty($this->customParams[$targetProperty])) {
-            $this->{$targetProperty} = $this->customParams[$targetProperty];
-
-            return true;
-        }
-
-        return false;
-    }
-
-    protected function initEnvVar(string $varName, string $targetProperty): void
-    {
-        $this->{$targetProperty} = $this->envReader->getAsString($varName, static::DEFAULT_VALUES[$targetProperty]);
-    }
-}
-
-
-/**
- * Representation of routes configurations for WebToPay_Factory
- *
- * @since 3.1.0
- */
-class WebToPay_Routes
-{
-    public const ROUTE_PUBLIC_KEY = 'publicKey';
-
-    public const ROUTE_PAYMENT = 'payment';
-
-    public const ROUTE_PAYMENT_METHOD_LIST = 'paymentMethodList';
-
-    public const ROUTE_SMS_ANSWER = 'smsAnswer';
-
-    protected const ENV_VAR_PUBLIC_KEY = 'PUBLIC_KEY';
-
-    protected const ENV_VAR_PAYMENT = 'PAYMENT';
-
-    protected const ENV_VAR_PAYMENT_METHOD_LIST = 'PAYMENT_METHOD_LIST';
-
-    protected const ENV_VAR_SMS_ANSWER = 'SMS_ANSWER';
-
-    protected const ROUTES_TO_ENV_VARS_MAP = [
-        self::ROUTE_PUBLIC_KEY => self::ENV_VAR_PUBLIC_KEY,
-        self::ROUTE_PAYMENT => self::ENV_VAR_PAYMENT,
-        self::ROUTE_PAYMENT_METHOD_LIST => self::ENV_VAR_PAYMENT_METHOD_LIST,
-        self::ROUTE_SMS_ANSWER => self::ENV_VAR_SMS_ANSWER,
-    ];
-
-    protected const ENV_VARS_DEFAULTS = [
-        self::ROUTE_PUBLIC_KEY => '',
-        self::ROUTE_PAYMENT => '',
-        self::ROUTE_PAYMENT_METHOD_LIST => '',
-        self::ROUTE_SMS_ANSWER => '',
-    ];
-
-    protected string $envPrefix = WebToPay_Config::PRODUCTION;
-
-    protected array $defaults = [];
-
-    protected array $customRoutes = [];
-
-    protected string $publicKey;
-
-
-    protected string $payment;
-
-    protected string $paymentMethodList;
-
-    protected string $smsAnswer;
-
-    private WebToPay_EnvReader $envReader;
 
     /**
-     * @throws Exception
+     * Returns max amount for this payment method. If no max amount is specified, returns empty string.
      */
-    public function __construct(
-        WebToPay_EnvReader $envReader,
-        string $envPrefix,
-        array $defaults = [],
-        array $customRoutes = []
-    ) {
-        $this->envReader = $envReader;
-        $this->envPrefix = $envPrefix;
-        $this->defaults = $defaults;
-        $this->customRoutes = $customRoutes;
-
-        $this->initConfig();
+    public function getMaxAmountAsString(): string
+    {
+        return $this->maxAmount === null ? '' : ($this->maxAmount . ' ' . $this->currency);
     }
 
-    public function getPublicKeyRoute(): string
+    /**
+     * Set if this method returns IBAN number after payment
+     */
+    public function setIsIban(bool $isIban): void
     {
-        return $this->publicKey;
+        $this->isIban = $isIban;
     }
 
-    public function getPaymentRoute(): string
+    /**
+     * Get if this method returns IBAN number after payment
+     */
+    public function isIban(): bool
     {
-        return $this->payment;
+        return $this->isIban;
     }
 
-    public function getPaymentMethodListRoute(): string
+    /**
+     * Setter of BaseCurrency
+     */
+    public function setBaseCurrency(?string $baseCurrency): void
     {
-        return $this->paymentMethodList;
+        $this->baseCurrency = $baseCurrency;
     }
 
-    public function getSmsAnswerRoute(): string
+    /**
+     * Getter of BaseCurrency
+     */
+    public function getBaseCurrency(): ?string
     {
-        return $this->smsAnswer;
-    }
-
-    protected function initConfig(): void
-    {
-        $envKeyTemplate = strtoupper($this->envPrefix) . '_%s';
-
-        foreach (static::ROUTES_TO_ENV_VARS_MAP as $targetProperty => $varName) {
-            $this->initProperty($targetProperty, $varName, $envKeyTemplate);
-        }
-    }
-
-    protected function initProperty(string $targetProperty, ?string $envName, string $envKeyTemplate): void
-    {
-        if (!property_exists($this, $targetProperty)) {
-            return;
-        }
-
-        if ($this->initCustomValue($targetProperty)) {
-            return;
-        }
-
-        if ($envName === null) {
-            return;
-        }
-
-        $this->initEnvVar($envName, $targetProperty, $envKeyTemplate);
-    }
-
-    protected function initCustomValue(string $targetProperty): bool
-    {
-        if (isset($this->customRoutes[$targetProperty])) {
-            $this->{$targetProperty} = $this->customRoutes[$targetProperty];
-
-            return true;
-        }
-
-        return false;
-    }
-
-    protected function initEnvVar(string $varName, string $targetProperty, string $envKeyTemplate): void
-    {
-        $envVar = sprintf($envKeyTemplate, $varName);
-
-        $this->{$targetProperty} = $this->envReader->getAsString(
-            $envVar,
-            $this->defaults[$targetProperty] ?? static::ENV_VARS_DEFAULTS[$targetProperty]
-        );
+        return $this->baseCurrency;
     }
 }
 
@@ -1485,252 +1829,21 @@ class WebToPay_PaymentMethodGroup
 
 
 /**
- * Creates objects. Also caches to avoid creating several instances of same objects
+ * The class is used for manipulating with behavior of functions in the global namespace.
+ * It is used for testing purposes. No payload.
+ *
+ * @codeCoverageIgnore
  */
-class WebToPay_Factory
+class WebToPay_Functions
 {
-    /**
-     * @deprecated since 3.0.2
-     */
-    public const ENV_PRODUCTION = 'production';
-    /**
-     * @deprecated since 3.0.2
-     */
-    public const ENV_SANDBOX = 'sandbox';
-
-    /**
-     * @var array<string, mixed>
-     *
-     * @deprecated since 3.0.2
-     */
-    protected static array $defaultConfiguration = [
-        'routes' => [
-            self::ENV_PRODUCTION => [
-                'publicKey' => 'https://www.paysera.com/download/public.key',
-                'payment' => 'https://bank.paysera.com/pay/',
-                'paymentMethodList' => 'https://www.paysera.com/payment-methods/',
-                'smsAnswer' => 'https://bank.paysera.com/psms/respond/',
-            ],
-            self::ENV_SANDBOX => [
-                'publicKey' => 'https://sandbox.paysera.com/download/public.key',
-                'payment' => 'https://sandbox.paysera.com/pay/',
-                'paymentMethodList' => 'https://sandbox.paysera.com/payment-methods/',
-                'smsAnswer' => 'https://sandbox.paysera.com/psms/respond/',
-            ],
-        ],
-    ];
-
-    protected string $environment;
-
-    protected WebToPay_Config $configuration;
-
-    protected ?WebToPay_WebClient $webClient = null;
-
-    protected ?WebToPay_CallbackValidator $callbackValidator = null;
-
-    protected ?WebToPay_RequestBuilder $requestBuilder = null;
-
-    protected ?WebToPay_Sign_SignCheckerInterface $signer = null;
-
-    protected ?WebToPay_SmsAnswerSender $smsAnswerSender = null;
-
-    protected ?WebToPay_PaymentMethodListProvider $paymentMethodListProvider = null;
-
-    protected ?WebToPay_Util $util = null;
-
-    protected ?WebToPay_UrlBuilder $urlBuilder = null;
-
-    /**
-     * Constructs object.
-     * Configuration keys: projectId, password
-     * They are required only when some object being created needs them,
-     *     if they are not found at that moment - exception is thrown
-     *
-     * @param array<string, mixed> $configuration
-     */
-    public function __construct(array $configuration = [])
+    public static function function_exists(string $functionName): bool
     {
-        $this->environment = WebToPay_Config::PRODUCTION;
-        $this->configuration = new WebToPay_Config(
-            new WebToPay_EnvReader(),
-            $this->environment,
-            $configuration
-        );
+        return \function_exists($functionName);
     }
 
-    /**
-     * If passed true the factory will use sandbox when constructing URLs
-     */
-    public function useSandbox(bool $enableSandbox): self
+    public static function headers_sent(): bool
     {
-        if ($enableSandbox) {
-            $this->environment = WebToPay_Config::SANDBOX;
-        } else {
-            $this->environment = WebToPay_Config::PRODUCTION;
-        }
-
-        $this->configuration->switchEnvironment($this->environment);
-
-        return $this;
-    }
-
-    /**
-     * Creates or gets callback validator instance
-     *
-     * @throws WebToPayException
-     * @throws WebToPay_Exception_Configuration
-     */
-    public function getCallbackValidator(): WebToPay_CallbackValidator
-    {
-        if ($this->callbackValidator === null) {
-            if ($this->configuration->getProjectId() === null) {
-                throw new WebToPay_Exception_Configuration('You have to provide project ID');
-            }
-
-            $this->callbackValidator = new WebToPay_CallbackValidator(
-                $this->configuration->getProjectId(),
-                $this->getSigner(),
-                $this->getUtil(),
-                $this->configuration->getPassword()
-            );
-        }
-
-        return $this->callbackValidator;
-    }
-
-    /**
-     * Creates or gets request builder instance
-     *
-     * @throws WebToPay_Exception_Configuration
-     */
-    public function getRequestBuilder(): WebToPay_RequestBuilder
-    {
-        if ($this->requestBuilder === null) {
-            if ($this->configuration->getPassword() === null) {
-                throw new WebToPay_Exception_Configuration('You have to provide project password to sign request');
-            }
-            if ($this->configuration->getProjectId() === null) {
-                throw new WebToPay_Exception_Configuration('You have to provide project ID');
-            }
-            $this->requestBuilder = new WebToPay_RequestBuilder(
-                $this->configuration->getProjectId(),
-                $this->configuration->getPassword(),
-                $this->getUtil(),
-                $this->getUrlBuilder()
-            );
-        }
-
-        return $this->requestBuilder;
-    }
-
-    public function getUrlBuilder(): WebToPay_UrlBuilder
-    {
-        if ($this->urlBuilder === null || $this->urlBuilder->getEnvironment() !== $this->environment) {
-            $this->urlBuilder = new WebToPay_UrlBuilder(
-                $this->configuration,
-                $this->environment
-            );
-        }
-
-        return $this->urlBuilder;
-    }
-
-    /**
-     * Creates or gets SMS answer sender instance
-     *
-     * @throws WebToPay_Exception_Configuration
-     */
-    public function getSmsAnswerSender(): WebToPay_SmsAnswerSender
-    {
-        if ($this->smsAnswerSender === null) {
-            if ($this->configuration->getPassword() === null) {
-                throw new WebToPay_Exception_Configuration('You have to provide project password');
-            }
-            $this->smsAnswerSender = new WebToPay_SmsAnswerSender(
-                $this->configuration->getPassword(),
-                $this->getWebClient(),
-                $this->getUrlBuilder()
-            );
-        }
-
-        return $this->smsAnswerSender;
-    }
-
-    /**
-     * Creates or gets payment list provider instance
-     *
-     * @throws WebToPayException
-     * @throws WebToPay_Exception_Configuration
-     */
-    public function getPaymentMethodListProvider(): WebToPay_PaymentMethodListProvider
-    {
-        if ($this->paymentMethodListProvider === null) {
-            if ($this->configuration->getProjectId() === null) {
-                throw new WebToPay_Exception_Configuration('You have to provide project ID');
-            }
-            $this->paymentMethodListProvider = new WebToPay_PaymentMethodListProvider(
-                $this->configuration->getProjectId(),
-                $this->getWebClient(),
-                $this->getUrlBuilder()
-            );
-        }
-
-        return $this->paymentMethodListProvider;
-    }
-
-    /**
-     * Creates or gets signer instance. Chooses SS2 signer if openssl functions are available, SS1 in other case
-     *
-     * @throws WebToPay_Exception_Configuration
-     * @throws WebToPayException
-     */
-    protected function getSigner(): WebToPay_Sign_SignCheckerInterface
-    {
-        if ($this->signer === null) {
-            if (WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
-                $webClient = $this->getWebClient();
-                $publicKey = $webClient->getKeyMaterial($this->getUrlBuilder()->buildForPublicKey());
-                if (strpos($publicKey, '-----BEGIN ') !== 0 || openssl_pkey_get_public($publicKey) === false) {
-                    throw new WebToPayException('Cannot download public key from WebToPay website');
-                }
-                $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
-            } else {
-                if ($this->configuration->getPassword() === null) {
-                    throw new WebToPay_Exception_Configuration(
-                        'You have to provide project password if OpenSSL is unavailable'
-                    );
-                }
-                $this->signer = new WebToPay_Sign_SS1SignChecker($this->configuration->getPassword());
-            }
-        }
-
-        return $this->signer;
-    }
-
-    /**
-     * Creates or gets web client instance
-     */
-    protected function getWebClient(): WebToPay_WebClient
-    {
-        if ($this->webClient === null) {
-            $this->webClient = new WebToPay_WebClient();
-        }
-
-        return $this->webClient;
-    }
-
-    /**
-     * Creates or gets util instance
-     *
-     * @throws WebToPay_Exception_Configuration
-     */
-    protected function getUtil(): WebToPay_Util
-    {
-        if ($this->util === null) {
-            $this->util = new WebToPay_Util();
-        }
-
-        return $this->util;
+        return \headers_sent();
     }
 }
 
@@ -1940,6 +2053,482 @@ class WebToPay_PaymentMethodCountry
 
 
 /**
+ * Loads data about payment methods and constructs payment method list object from that data
+ * You need SimpleXML support to use this feature
+ */
+class WebToPay_PaymentMethodListProvider
+{
+    protected int $projectId;
+
+    protected WebToPay_WebClient $webClient;
+
+    /**
+     * @var WebToPay_PaymentMethodList[]
+     */
+    protected array $methodListCache = [];
+
+    /**
+     * Builds various request URLs
+     */
+    protected WebToPay_UrlBuilder $urlBuilder;
+
+    /**
+     * Constructs object
+     *
+     * @throws WebToPayException if SimpleXML is not available
+     */
+    public function __construct(
+        int $projectId,
+        WebToPay_WebClient $webClient,
+        WebToPay_UrlBuilder $urlBuilder
+    ) {
+        $this->projectId = $projectId;
+        $this->webClient = $webClient;
+        $this->urlBuilder = $urlBuilder;
+
+        if (!WebToPay_Functions::function_exists('simplexml_load_string')) {
+            throw new WebToPayException('You have to install libxml to use payment methods API');
+        }
+    }
+
+    /**
+     * @throws WebToPayException
+     */
+    public function getPaymentMethodList(?float $amount, ?string $currency): WebToPay_PaymentMethodList
+    {
+        $currency ??= 'EUR';
+        $url = $this->urlBuilder->buildForPaymentsMethodList($this->projectId, (string) $amount, $currency);
+        if (isset($this->methodListCache[$url])) {
+            return $this->methodListCache[$url];
+        }
+
+        $rootNode = simplexml_load_string(
+            $this->webClient->get($url),
+            SimpleXMLElement::class,
+            LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING
+        );
+        if ($rootNode === false || $rootNode->getName() !== 'payment_types_document') {
+            throw new WebToPayException('Unable to load XML from remote server ' . $url, WebToPayException::E_SERVICE);
+        }
+
+        $methodList = new WebToPay_PaymentMethodList($this->projectId, $currency);
+        $methodList->fromXmlNode($rootNode);
+        if ($methodList->getCountries() !== []) {
+            $this->methodListCache = [$url => $methodList];
+        }
+
+        return $methodList;
+    }
+}
+
+
+/**
+ * Initializes configurations for WebToPay and WebToPay_Factory
+ *
+ * @since 3.1.0
+ */
+class WebToPay_Config
+{
+    public const PRODUCTION = 'production';
+
+    public const SANDBOX = 'sandbox';
+
+    public const PARAM_PROJECT_ID = 'projectId';
+
+    public const PARAM_PASSWORD = 'password';
+
+    public const PARAM_PAY_URL = 'payUrl';
+
+    public const PARAM_PAYSERA_PAY_URL = 'payseraPayUrl';
+
+    public const PARAM_XML_URL = 'xmlUrl';
+
+    public const PARAM_ROUTES = 'routes';
+
+    protected const ENV_VAR_PAY_URL = 'PAY_URL';
+
+    protected const ENV_VAR_PAYSERA_PAY_URL = 'PAYSERA_PAY_URL';
+
+    protected const ENV_VAR_XML_URL = 'XML_URL';
+
+    protected const PARAMS_TO_ENV_VARS_MAP = [
+        self::PARAM_PROJECT_ID => null,
+        self::PARAM_PASSWORD => null,
+        self::PARAM_PAY_URL => self::ENV_VAR_PAY_URL,
+        self::PARAM_PAYSERA_PAY_URL => self::ENV_VAR_PAYSERA_PAY_URL,
+        self::PARAM_XML_URL => self::ENV_VAR_XML_URL,
+    ];
+
+    protected const DEFAULT_VALUES = [
+        self::PARAM_PROJECT_ID => null,
+        self::PARAM_PASSWORD => null,
+        self::PARAM_PAY_URL => 'https://bank.paysera.com/pay/',
+        self::PARAM_PAYSERA_PAY_URL => 'https://bank.paysera.com/pay/',
+        self::PARAM_XML_URL => 'https://www.paysera.com/payment-methods/',
+    ];
+
+    protected const DEFAULT_ROUTES = [
+        self::PRODUCTION => [
+            WebToPay_Routes::ROUTE_PUBLIC_KEY => 'https://www.paysera.com/download/public.key',
+            WebToPay_Routes::ROUTE_PAYMENT => 'https://bank.paysera.com/pay/',
+            WebToPay_Routes::ROUTE_PAYMENT_METHOD_LIST => 'https://www.paysera.com/payment-methods/',
+            WebToPay_Routes::ROUTE_SMS_ANSWER => 'https://bank.paysera.com/psms/respond/',
+            WebToPay_Routes::ROUTE_CALLBACK_SIGNING_KEYS => 'https://www.paysera.com/download/callback-signing-keys.json',
+        ],
+        self::SANDBOX => [
+            WebToPay_Routes::ROUTE_PUBLIC_KEY => 'https://sandbox.paysera.com/download/public.key',
+            WebToPay_Routes::ROUTE_PAYMENT => 'https://sandbox.paysera.com/pay/',
+            WebToPay_Routes::ROUTE_PAYMENT_METHOD_LIST => 'https://sandbox.paysera.com/payment-methods/',
+            WebToPay_Routes::ROUTE_SMS_ANSWER => 'https://sandbox.paysera.com/psms/respond/',
+            WebToPay_Routes::ROUTE_CALLBACK_SIGNING_KEYS => 'https://sandbox.paysera.com/download/callback-signing-keys.json',
+        ],
+    ];
+
+    private WebToPay_EnvReader $envReader;
+
+    protected string $environment = self::PRODUCTION;
+
+    protected array $customParams = [];
+
+    protected ?int $projectId = null;
+
+    protected ?string $password = null;
+
+    /**
+     * Server URL where all requests should go.
+     */
+    protected string $payUrl;
+
+    /**
+     * Server URL where all non-lithuanian language requests should go.
+     */
+    protected string $payseraPayUrl;
+
+    /**
+     * Server URL where we can get XML with payment method data.
+     */
+    protected string $xmlUrl;
+
+    protected WebToPay_Routes $routes;
+
+    public function __construct(
+        WebToPay_EnvReader $envReader,
+        string $environment = self::PRODUCTION,
+        array  $customParams = []
+    ) {
+        $this->envReader = $envReader;
+        $this->environment = $environment;
+        $this->customParams = $customParams;
+
+        $this->initConfig();
+    }
+
+    public function getProjectId(): ?int
+    {
+        return $this->projectId;
+    }
+
+    public function getPassword(): ?string
+    {
+        return $this->password;
+    }
+
+    public function getPayUrl(): string
+    {
+        return $this->payUrl;
+    }
+
+    public function getPayseraPayUrl(): string
+    {
+        return $this->payseraPayUrl;
+    }
+
+    public function getXmlUrl(): string
+    {
+        return $this->xmlUrl;
+    }
+
+    public function getRoutes(): WebToPay_Routes
+    {
+        return $this->routes;
+    }
+
+    public function switchEnvironment(string $environment): void
+    {
+        $this->environment = $environment;
+        $this->initRoutes();
+    }
+
+    protected function initConfig(): void
+    {
+        foreach (self::PARAMS_TO_ENV_VARS_MAP as $targetProperty => $envName) {
+            $this->initProperty($targetProperty, $envName);
+        }
+
+        $this->initRoutes();
+    }
+
+    protected function initRoutes(): void
+    {
+        $this->routes = new WebToPay_Routes(
+            $this->envReader,
+            $this->environment,
+            static::DEFAULT_ROUTES[$this->environment] ?? [],
+            $this->customParams[static::PARAM_ROUTES] ?? [],
+        );
+    }
+
+    protected function initProperty(string $targetProperty, ?string $envName): void
+    {
+        if (!property_exists($this, $targetProperty)) {
+            return;
+        }
+
+        if ($this->initCustomVar($targetProperty)) {
+            return;
+        }
+
+        if ($envName === null) {
+            return;
+        }
+
+        $this->initEnvVar($envName, $targetProperty);
+    }
+
+    protected function initCustomVar($targetProperty): bool
+    {
+        if (!empty($this->customParams[$targetProperty])) {
+            $this->{$targetProperty} = $this->customParams[$targetProperty];
+
+            return true;
+        }
+
+        return false;
+    }
+
+    protected function initEnvVar(string $varName, string $targetProperty): void
+    {
+        $this->{$targetProperty} = $this->envReader->getAsString($varName, static::DEFAULT_VALUES[$targetProperty]);
+    }
+}
+
+
+/**
+ * A helper tool for reading environment variables
+ *
+ * @since 3.1.0
+ */
+class WebToPay_EnvReader
+{
+    /**
+     * @param string $key
+     * @param string|null $default
+     * @return string|null
+     */
+    public function getAsString(string $key, ?string $default = null): ?string
+    {
+        if (!empty($_ENV[$key])) {
+            return (string)$_ENV[$key];
+        }
+
+        $value = (string)getenv($key);
+
+        return !empty($value)
+            ? $value
+            : $default;
+    }
+}
+
+
+/**
+ * Representation of routes configurations for WebToPay_Factory
+ *
+ * @since 3.1.0
+ */
+class WebToPay_Routes
+{
+    public const ROUTE_PUBLIC_KEY = 'publicKey';
+
+    public const ROUTE_PAYMENT = 'payment';
+
+    public const ROUTE_PAYMENT_METHOD_LIST = 'paymentMethodList';
+
+    public const ROUTE_SMS_ANSWER = 'smsAnswer';
+
+    public const ROUTE_CALLBACK_SIGNING_KEYS = 'callbackSigningKeys';
+
+    protected const ENV_VAR_PUBLIC_KEY = 'PUBLIC_KEY';
+
+    protected const ENV_VAR_PAYMENT = 'PAYMENT';
+
+    protected const ENV_VAR_PAYMENT_METHOD_LIST = 'PAYMENT_METHOD_LIST';
+
+    protected const ENV_VAR_SMS_ANSWER = 'SMS_ANSWER';
+
+    protected const ENV_VAR_CALLBACK_SIGNING_KEYS = 'CALLBACK_SIGNING_KEYS';
+
+    protected const ROUTES_TO_ENV_VARS_MAP = [
+        self::ROUTE_PUBLIC_KEY => self::ENV_VAR_PUBLIC_KEY,
+        self::ROUTE_PAYMENT => self::ENV_VAR_PAYMENT,
+        self::ROUTE_PAYMENT_METHOD_LIST => self::ENV_VAR_PAYMENT_METHOD_LIST,
+        self::ROUTE_SMS_ANSWER => self::ENV_VAR_SMS_ANSWER,
+        self::ROUTE_CALLBACK_SIGNING_KEYS => self::ENV_VAR_CALLBACK_SIGNING_KEYS,
+    ];
+
+    protected const ENV_VARS_DEFAULTS = [
+        self::ROUTE_PUBLIC_KEY => '',
+        self::ROUTE_PAYMENT => '',
+        self::ROUTE_PAYMENT_METHOD_LIST => '',
+        self::ROUTE_SMS_ANSWER => '',
+        self::ROUTE_CALLBACK_SIGNING_KEYS => '',
+    ];
+
+    protected string $envPrefix = WebToPay_Config::PRODUCTION;
+
+    protected array $defaults = [];
+
+    protected array $customRoutes = [];
+
+    protected string $publicKey;
+
+
+    protected string $payment;
+
+    protected string $paymentMethodList;
+
+    protected string $smsAnswer;
+
+    protected string $callbackSigningKeys;
+
+    private WebToPay_EnvReader $envReader;
+
+    /**
+     * @throws Exception
+     */
+    public function __construct(
+        WebToPay_EnvReader $envReader,
+        string $envPrefix,
+        array $defaults = [],
+        array $customRoutes = []
+    ) {
+        $this->envReader = $envReader;
+        $this->envPrefix = $envPrefix;
+        $this->defaults = $defaults;
+        $this->customRoutes = $customRoutes;
+
+        $this->initConfig();
+    }
+
+    public function getPublicKeyRoute(): string
+    {
+        return $this->publicKey;
+    }
+
+    public function getPaymentRoute(): string
+    {
+        return $this->payment;
+    }
+
+    public function getPaymentMethodListRoute(): string
+    {
+        return $this->paymentMethodList;
+    }
+
+    public function getSmsAnswerRoute(): string
+    {
+        return $this->smsAnswer;
+    }
+
+    public function getCallbackSigningKeysRoute(): string
+    {
+        return $this->callbackSigningKeys;
+    }
+
+    protected function initConfig(): void
+    {
+        $envKeyTemplate = strtoupper($this->envPrefix) . '_%s';
+
+        foreach (static::ROUTES_TO_ENV_VARS_MAP as $targetProperty => $varName) {
+            $this->initProperty($targetProperty, $varName, $envKeyTemplate);
+        }
+    }
+
+    protected function initProperty(string $targetProperty, ?string $envName, string $envKeyTemplate): void
+    {
+        if (!property_exists($this, $targetProperty)) {
+            return;
+        }
+
+        if ($this->initCustomValue($targetProperty)) {
+            return;
+        }
+
+        if ($envName === null) {
+            return;
+        }
+
+        $this->initEnvVar($envName, $targetProperty, $envKeyTemplate);
+    }
+
+    protected function initCustomValue(string $targetProperty): bool
+    {
+        if (isset($this->customRoutes[$targetProperty])) {
+            $this->{$targetProperty} = $this->customRoutes[$targetProperty];
+
+            return true;
+        }
+
+        return false;
+    }
+
+    protected function initEnvVar(string $varName, string $targetProperty, string $envKeyTemplate): void
+    {
+        $envVar = sprintf($envKeyTemplate, $varName);
+
+        $this->{$targetProperty} = $this->envReader->getAsString(
+            $envVar,
+            $this->defaults[$targetProperty] ?? static::ENV_VARS_DEFAULTS[$targetProperty]
+        );
+    }
+}
+
+
+/**
+ * Raised if configuration is incorrect
+ */
+class WebToPay_Exception_Configuration extends WebToPayException
+{
+}
+
+
+/**
+ * Raised on validation error in passed data when building the request
+ */
+class WebToPay_Exception_Validation extends WebToPayException
+{
+    public function __construct(
+        string $message,
+        int $code = 0,
+        ?string $field = null,
+        ?Exception $previousException = null
+    ) {
+        parent::__construct($message, $code, $previousException);
+        if ($field) {
+            $this->setField($field);
+        }
+    }
+}
+
+
+/**
+ * Raised on error in callback
+ */
+class WebToPay_Exception_Callback extends WebToPayException
+{
+}
+
+
+/**
  * Class with all information about available payment methods for some project, optionally filtered by some amount.
  */
 class WebToPay_PaymentMethodList
@@ -2128,380 +2717,158 @@ class WebToPay_PaymentMethodList
 
 
 /**
- * Class to hold information about payment method
+ * Sends answer to SMS payment if it was not provided with response to callback
  */
-class WebToPay_PaymentMethod
+class WebToPay_SmsAnswerSender
 {
-    /**
-     * Assigned key for this payment method
-     */
-    protected string $key;
+    protected string $password;
 
-    protected ?int $minAmount;
+    protected WebToPay_WebClient $webClient;
 
-    protected ?int $maxAmount;
-
-    protected ?string $currency;
-
-    /**
-     * Logo url list by language. Usually logo is same for all languages, but exceptions exist
-     *
-     * @var array<string, string>
-     */
-    protected array $logoList;
-
-    /**
-     * Title list by language
-     *
-     * @var array<string, string>
-     */
-    protected array $titleTranslations;
-
-    /**
-     * Default language to use for titles
-     */
-    protected string $defaultLanguage;
-
-    protected bool $isIban;
-
-    protected ?string $baseCurrency;
+    protected WebToPay_UrlBuilder $urlBuilder;
 
     /**
      * Constructs object
-     *
-     * @param string $key
-     * @param integer|null $minAmount
-     * @param integer|null $maxAmount
-     * @param string|null $currency
-     * @param array<string, string> $logoList
-     * @param array<string, string> $titleTranslations
-     * @param string $defaultLanguage
-     * @param bool $isIban
-     * @param string|null $baseCurrency
      */
-    public function __construct(
-        string $key,
-        ?int $minAmount,
-        ?int $maxAmount,
-        ?string $currency,
-        array $logoList = [],
-        array $titleTranslations = [],
-        string $defaultLanguage = 'lt',
-        bool $isIban = false,
-        ?string $baseCurrency = null
-    ) {
-        $this->key = $key;
-        $this->minAmount = $minAmount;
-        $this->maxAmount = $maxAmount;
-        $this->currency = $currency;
-        $this->logoList = $logoList;
-        $this->titleTranslations = $titleTranslations;
-        $this->setDefaultLanguage($defaultLanguage);
-        $this->setIsIban($isIban);
-        $this->setBaseCurrency($baseCurrency);
-    }
-
-    /**
-     * Sets default language for titles.
-     * Returns itself for fluent interface
-     */
-    public function setDefaultLanguage(string $language): WebToPay_PaymentMethod
+    public function __construct(string $password, WebToPay_WebClient $webClient, WebToPay_UrlBuilder $urlBuilder)
     {
-        $this->defaultLanguage = $language;
-
-        return $this;
+        $this->password = $password;
+        $this->webClient = $webClient;
+        $this->urlBuilder = $urlBuilder;
     }
 
     /**
-     * Gets default language for titles
-     */
-    public function getDefaultLanguage(): string
-    {
-        return $this->defaultLanguage;
-    }
-
-    /**
-     * Get assigned payment method key
-     */
-    public function getKey(): string
-    {
-        return $this->key;
-    }
-
-    /**
-     * Gets logo url for this payment method. Uses specified language or default one.
-     * If logotype is not found for specified language, null is returned.
-     */
-    public function getLogoUrl(?string $languageCode = null): ?string
-    {
-        if ($languageCode !== null && isset($this->logoList[$languageCode])) {
-            return $this->logoList[$languageCode];
-        } elseif (isset($this->logoList[$this->defaultLanguage])) {
-            return $this->logoList[$this->defaultLanguage];
-        } else {
-            return null;
-        }
-    }
-
-    /**
-     * Gets title for this payment method. Uses specified language or default one.
-     */
-    public function getTitle(?string $languageCode = null): string
-    {
-        if ($languageCode !== null && isset($this->titleTranslations[$languageCode])) {
-            return $this->titleTranslations[$languageCode];
-        } elseif (isset($this->titleTranslations[$this->defaultLanguage])) {
-            return $this->titleTranslations[$this->defaultLanguage];
-        } else {
-            return $this->key;
-        }
-    }
-
-    /**
-     * Checks if this payment method can be used for specified amount.
-     * Throws exception if currency checked is not the one, for which payment method list was downloaded.
+     * Sends answer by sms ID get from callback. Answer can be sent only if it was not provided
+     * when responding to the callback
      *
      * @throws WebToPayException
+     *
+     * @codeCoverageIgnore
      */
-    public function isAvailableForAmount(int $amount, string $currency): bool
+    public function sendAnswer(int $smsId, string $text): void
     {
-        if ($this->currency !== $currency) {
+        $content = $this->webClient->get($this->urlBuilder->buildForSmsAnswer(), [
+            'id' => $smsId,
+            'msg' => $text,
+            'transaction' => md5($this->password . '|' . $smsId),
+        ]);
+
+        if (strpos($content, 'OK') !== 0) {
             throw new WebToPayException(
-                'Currencies does not match. You have to get payment types for the currency you are checking. Given currency: '
-                    . $currency . ', available currency: ' . $this->currency
+                sprintf('Error: %s', $content),
+                WebToPayException::E_SMS_ANSWER
             );
         }
-
-        return (
-            ($this->minAmount === null || $amount >= $this->minAmount)
-            && ($this->maxAmount === null || $amount <= $this->maxAmount)
-        );
-    }
-
-    /**
-     * Returns min amount for this payment method. If no min amount is specified, returns empty string.
-     */
-    public function getMinAmountAsString(): string
-    {
-        return $this->minAmount === null ? '' : ($this->minAmount . ' ' . $this->currency);
-    }
-
-    /**
-     * Returns max amount for this payment method. If no max amount is specified, returns empty string.
-     */
-    public function getMaxAmountAsString(): string
-    {
-        return $this->maxAmount === null ? '' : ($this->maxAmount . ' ' . $this->currency);
-    }
-
-    /**
-     * Set if this method returns IBAN number after payment
-     */
-    public function setIsIban(bool $isIban): void
-    {
-        $this->isIban = $isIban;
-    }
-
-    /**
-     * Get if this method returns IBAN number after payment
-     */
-    public function isIban(): bool
-    {
-        return $this->isIban;
-    }
-
-    /**
-     * Setter of BaseCurrency
-     */
-    public function setBaseCurrency(?string $baseCurrency): void
-    {
-        $this->baseCurrency = $baseCurrency;
-    }
-
-    /**
-     * Getter of BaseCurrency
-     */
-    public function getBaseCurrency(): ?string
-    {
-        return $this->baseCurrency;
     }
 }
 
 
 /**
- * Interface for sign checker
+ * Used to build a complete request URL.
+ *
+ * Class WebToPay_UrlBuilder
  */
-interface WebToPay_Sign_SignCheckerInterface
+class WebToPay_UrlBuilder
 {
+    public const PLACEHOLDER_KEY = '[domain]';
+
+    protected WebToPay_Config $configuration;
+
+    protected string $environment;
+
     /**
-     * Checks whether request is signed properly
+     * @var array<string, string>
+     */
+    protected WebToPay_Routes $routes;
+
+    /**
+     * @param WebToPay_Config $configuration
+     * @param string $environment
+     */
+    public function __construct(WebToPay_Config $configuration, string $environment)
+    {
+        $this->configuration = $configuration;
+        $this->environment = $environment;
+        $this->routes = $this->configuration->getRoutes();
+    }
+
+    public function getEnvironment(): string
+    {
+        return $this->environment;
+    }
+
+    /**
+     * Builds a complete request URL based on the provided parameters
      *
      * @param array<string, mixed> $request
      *
-     * @return boolean
+     * @return string
      */
-    public function checkSign(array $request): bool;
-}
-
-
-/**
- * Checks SS2 signature. Depends on SSL functions
- */
-class WebToPay_Sign_SSOpenSslSignChecker implements WebToPay_Sign_SignCheckerInterface
-{
-    public const SIGN_TYPE_TO_HASH_ALGO_MAP = [
-        'ss2' => OPENSSL_ALGO_SHA1,
-        'ss3' => OPENSSL_ALGO_SHA256,
-    ];
-    protected string $publicKey;
-
-    protected WebToPay_Util $util;
-
-    /**
-     * Constructs object
-     */
-    public function __construct(string $publicKey, WebToPay_Util $util)
+    public function buildForRequest(array $request): string
     {
-        $this->publicKey = $publicKey;
-        $this->util = $util;
+        return $this->createUrlFromRequestAndLanguage($request);
     }
 
     /**
-     * Checks signature
+     * Builds a complete URL for payment list API
+     */
+    public function buildForPaymentsMethodList(int $projectId, ?string $amount, ?string $currency): string
+    {
+        $route = $this->routes->getPaymentMethodListRoute();
+        $url =  $route . $projectId . '/currency:' . $currency;
+
+        if ($amount !== null && $amount !== '') {
+            $url .= '/amount:' . $amount;
+        }
+
+        return $url;
+    }
+
+    /**
+     * Builds a complete URL for Sms Answer
+     *
+     * @codeCoverageIgnore
+     */
+    public function buildForSmsAnswer(): string
+    {
+        return $this->routes->getSmsAnswerRoute();
+    }
+
+    /**
+     * Build the URL to the public key
+     */
+    public function buildForPublicKey(): string
+    {
+        return $this->routes->getPublicKeyRoute();
+    }
+
+    public function buildForCallbackSigningKeys(): string
+    {
+        return $this->routes->getCallbackSigningKeysRoute();
+    }
+
+    /**
+     * Creates a URL from the request and data provided.
      *
      * @param array<string, mixed> $request
      *
-     * @return bool
-     *
-     * @throws WebToPay_Exception_Callback
+     * @return string
      */
-    public function checkSign(array $request): bool
+    protected function createUrlFromRequestAndLanguage(array $request): string
     {
-        $signTypeKeysAvailable = array_intersect(
-            array_keys(self::SIGN_TYPE_TO_HASH_ALGO_MAP),
-            array_keys($request)
-        );
-        if (!isset($request['data']) || count($signTypeKeysAvailable) === 0) {
-            throw new WebToPay_Exception_Callback('Not enough parameters in callback. Possible version mismatch');
-        }
+        $url = $this->getPaymentUrl() . '?' . http_build_query($request, '', '&');
 
-        $signTypeKey = end($signTypeKeysAvailable);
-        $ssValue = $this->util->decodeSafeUrlBase64($request[$signTypeKey]);
-        $ok = openssl_verify(
-            $request['data'],
-            $ssValue,
-            $this->publicKey,
-            self::SIGN_TYPE_TO_HASH_ALGO_MAP[$signTypeKey]
-        );
-
-        if ($ok !== 1) {
-            $error = openssl_error_string();
-            if ($error !== false) {
-                throw new WebToPay_Exception_Callback('OpenSLL ' . strtoupper($signTypeKey) . ' sign check error: ' . $error);
-            }
-        }
-
-        return $ok === 1;
-    }
-}
-
-
-/**
- * Sign checker which checks SS1 signature. SS1 does not depend on SSL functions
- */
-class WebToPay_Sign_SS1SignChecker implements WebToPay_Sign_SignCheckerInterface
-{
-    protected string $projectPassword;
-
-    /**
-     * Constructs object
-     */
-    public function __construct(string $projectPassword)
-    {
-        $this->projectPassword = $projectPassword;
+        return preg_replace('/[\r\n]+/is', '', $url) ?? '';
     }
 
     /**
-     * Check for SS1, which is not depend on openssl functions.
+     * Returns payment URL. Argument is same as lang parameter in request data
      *
-     * @param array<string, mixed> $request
-     *
-     * @return bool
-     *
-     * @throws WebToPay_Exception_Callback
+     * @return string
      */
-    public function checkSign(array $request): bool
+    public function getPaymentUrl(): string
     {
-        if (!isset($request['data']) || !isset($request['ss1'])) {
-            throw new WebToPay_Exception_Callback('Not enough parameters in callback. Possible version mismatch');
-        }
-
-        return md5($request['data'] . $this->projectPassword) === $request['ss1'];
-    }
-}
-
-
-/**
- * Utility class
- */
-class WebToPay_Util
-{
-    public const GCM_CIPHER = 'aes-256-gcm';
-    public const GCM_AUTH_KEY_LENGTH = 16;
-
-    /**
-     * Decodes url-safe-base64 encoded string
-     * Url-safe-base64 is same as base64, but + is replaced to - and / to _
-     */
-    public function decodeSafeUrlBase64(string $encodedText): string
-    {
-        return (string) base64_decode(strtr($encodedText, '-_', '+/'), true);
-    }
-
-    /**
-     * Encodes string to url-safe-base64
-     * Url-safe-base64 is same as base64, but + is replaced to - and / to _
-     */
-    public function encodeSafeUrlBase64(string $text): string
-    {
-        return strtr(base64_encode($text), '+/', '-_');
-    }
-
-    /**
-     * Decrypts string with aes-256-gcm algorithm
-     */
-    public function decryptGCM(string $stringToDecrypt, string $key): ?string
-    {
-        $ivLength = (int) openssl_cipher_iv_length(self::GCM_CIPHER);
-        $iv = substr($stringToDecrypt, 0, $ivLength);
-        $ciphertext = substr($stringToDecrypt, $ivLength, -self::GCM_AUTH_KEY_LENGTH);
-        $tag = substr($stringToDecrypt, -self::GCM_AUTH_KEY_LENGTH);
-
-        $decryptedText = openssl_decrypt(
-            $ciphertext,
-            self::GCM_CIPHER,
-            $key,
-            OPENSSL_RAW_DATA,
-            $iv,
-            $tag
-        );
-
-        return $decryptedText === false ? null : $decryptedText;
-    }
-
-    /**
-     * Parses HTTP query to array
-     *
-     * @param string $query
-     *
-     * @return array<int|string, mixed>
-     */
-    public function parseHttpQuery(string $query): array
-    {
-        $params = [];
-        parse_str($query, $params);
-
-        return $params;
+        return $this->routes->getPaymentRoute();
     }
 }
 
@@ -2511,9 +2878,16 @@ class WebToPay_Util
  */
 class WebToPay_WebClient
 {
+    protected const REQUEST_TIMEOUT = 60;
+
+    private const CONNECT_TIMEOUT = 30.0;
+
+    protected const KEY_DOWNLOAD_TIMEOUT = 10;
+
+    private const KEY_CONNECT_TIMEOUT = 5.0;
+
     /**
      * Gets page contents by specified URI. Adds query data if provided to the URI
-     * Ignores status code of the response and header fields
      *
      * @param string $uri
      * @param array<string, mixed> $queryData
@@ -2523,7 +2897,7 @@ class WebToPay_WebClient
      */
     public function get(string $uri, array $queryData = []): string
     {
-        return $this->request($uri, $queryData)['content'];
+        return $this->request($uri, $queryData, false)['content'];
     }
 
     /**
@@ -2535,19 +2909,26 @@ class WebToPay_WebClient
         $url = parse_url($uri);
         if (!is_array($url) || strtolower($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') === '') {
             throw new WebToPay_Exception_Configuration(
-                sprintf('Signing keys are downloaded only over https: %s', $uri)
+                sprintf('Signing keys are downloaded only over https: %s', $this->diagnosticUri($uri))
             );
         }
 
-        $response = $this->request($uri, []);
+        $response = $this->request($uri, [], true);
         if (preg_match('#^HTTP/\d+(?:\.\d+)? +200\b#', $response['header']) !== 1) {
             throw new WebToPayException(
-                sprintf('%s did not answer HTTP 200: %s', $uri, strtok($response['header'], "\r\n")),
+                sprintf('%s did not answer HTTP 200: %s', $this->diagnosticUri($uri), strtok($response['header'], "\r\n")),
                 WebToPayException::E_SERVICE
             );
         }
 
         return $response['content'];
+    }
+
+    private function diagnosticUri(string $uri): string
+    {
+        $uri = substr($uri, 0, strcspn($uri, '?#'));
+
+        return preg_replace('~^((?:[^/]*:)?//)[^/]*@~', '$1', $uri);
     }
 
     /**
@@ -2556,49 +2937,62 @@ class WebToPay_WebClient
      * @return array{header: string, content: string}
      * @throws WebToPayException
      */
-    protected function request(string $uri, array $queryData): array
+    private function request(string $uri, array $queryData, bool $keyDownload): array
     {
         if (count($queryData) > 0) {
             $uri .= strpos($uri, '?') === false ? '?' : '&';
             $uri .= http_build_query($queryData, '', '&');
         }
         $url = parse_url($uri);
-        if ('https' === strtolower($url['scheme'] ?? '')) {
-            $host = 'ssl://' . ($url['host'] ?? '');
-            $port = 443;
-        } else {
-            $host = $url['host'] ?? '';
-            $port = 80;
-        }
+        $secure = strtolower($url['scheme'] ?? '') === 'https';
+        $host = $url['host'] ?? '';
+        $port = $url['port'] ?? ($secure ? 443 : 80);
+        $authority = $host . (isset($url['port']) ? ':' . $port : '');
 
-        $fp = $this->openSocket($host, $port, $errno, $errstr, 30);
+        $deadline = hrtime(true) / 1e9 + ($keyDownload ? static::KEY_DOWNLOAD_TIMEOUT : static::REQUEST_TIMEOUT);
+        $connectTimeout = $keyDownload ? self::KEY_CONNECT_TIMEOUT : self::CONNECT_TIMEOUT;
+        $fp = $this->openSocket(($secure ? 'ssl://' : '') . $host, $port, $errno, $errstr, $connectTimeout);
         if (!$fp) {
-            throw new WebToPayException(sprintf('Cannot connect to %s', $uri), WebToPayException::E_INVALID);
+            throw new WebToPayException(
+                sprintf('Cannot connect to %s (%d): %s', $this->diagnosticUri($uri), $errno, $errstr ?: 'Unknown error'),
+                WebToPayException::E_SERVICE
+            );
         }
 
-        if(isset($url['query'])) {
-            $data = ($url['path'] ?? '') . '?' . $url['query'];
-        } else {
-            $data = ($url['path'] ?? '');
+        $data = ($url['path'] ?? '') . (isset($url['query']) ? '?' . $url['query'] : '');
+        $out = "GET $data HTTP/1.0\r\nHost: $authority\r\nConnection: Close\r\n\r\n";
+
+        if (is_resource($fp)) {
+            stream_context_set_option($fp, 'webtopay', 'deadline', $deadline);
         }
-
-        $out = "GET " . $data . " HTTP/1.0\r\n";
-        $out .= "Host: " . ($url['host'] ?? '') . "\r\n";
-        $out .= "Connection: Close\r\n\r\n";
-
-        $content = $this->getContentFromSocket($fp, $out);
+        try {
+            $content = $this->getContentFromSocket($fp, $out);
+        } catch (WebToPayException $e) {
+            throw new WebToPayException($e->getMessage() . ' (' . $authority . ')', WebToPayException::E_SERVICE, $e);
+        }
 
         $parts = explode("\r\n\r\n", $content, 2);
         if (count($parts) < 2) {
             throw new WebToPayException(
-                sprintf('Cannot read response from %s', $uri),
-                WebToPayException::E_INVALID
+                sprintf('Cannot read response from %s', $this->diagnosticUri($uri)),
+                WebToPayException::E_SERVICE
             );
         }
 
         [$header, $content] = $parts;
+        $length = $this->contentLength($header);
+        if ($length !== null && $length !== strlen($content)) {
+            throw new WebToPayException('Incorrect HTTP response length from ' . $authority, WebToPayException::E_SERVICE);
+        }
 
         return ['header' => $header, 'content' => trim($content)];
+    }
+
+    private function contentLength(string $header): ?int
+    {
+        return preg_match('/^Content-Length:[ \t]*(\d+)[ \t]*\r?$/im', $header, $matches)
+            ? (int) $matches[1]
+            : null;
     }
 
     /**
@@ -2611,7 +3005,35 @@ class WebToPay_WebClient
      */
     protected function openSocket(string $host, int $port, &$errno, &$errstr, float $timeout = 30)
     {
-        return fsockopen($host, $port, $errno, $errstr, $timeout);
+        $warnings = [];
+        set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+            if (strpos($message, 'fsockopen(') !== 0) {
+                return false;
+            }
+            $warnings[] = $message;
+
+            return true;
+        }, E_WARNING);
+        try {
+            $fp = fsockopen($host, $port, $errno, $errstr, $timeout);
+        } finally {
+            restore_error_handler();
+        }
+        if (!$fp && $warnings !== []) {
+            $errstr = str_replace(["\r", "\n"], ' ', implode(' ', array_unique($warnings)));
+        }
+
+        return $fp;
+    }
+
+    private function socketWarning(string $operation): string
+    {
+        $error = error_get_last();
+        if (($error['file'] ?? '') !== __FILE__ || strpos($error['message'], $operation . '(') !== 0) {
+            return '';
+        }
+
+        return $error['message'];
     }
 
     /**
@@ -2622,138 +3044,73 @@ class WebToPay_WebClient
      */
     protected function getContentFromSocket($fp, string $out): string
     {
-        fwrite($fp, $out);
-        $content = (string) stream_get_contents($fp);
-        fclose($fp);
+        $deadline = stream_context_get_options($fp)['webtopay']['deadline'] ?? hrtime(true) / 1e9 + static::REQUEST_TIMEOUT;
+        try {
+            while ($out !== '') {
+                $this->setRemainingTimeout($fp, $deadline);
+                $written = @fwrite($fp, $out);
+                $this->checkTimeout($fp, $deadline);
+                if (!$written) {
+                    throw new WebToPayException(
+                        rtrim('Cannot write HTTP request: ' . $this->socketWarning('fwrite'), ': '),
+                        WebToPayException::E_SERVICE
+                    );
+                }
+                $out = substr($out, $written);
+            }
 
-        return $content;
+            $content = '';
+            $headerEnd = false;
+            $bodyLength = null;
+            while (!feof($fp)) {
+                $this->setRemainingTimeout($fp, $deadline);
+                $chunk = @fread($fp, 8192);
+                $this->checkTimeout($fp, $deadline);
+                if ($chunk === false || $chunk === '') {
+                    if (feof($fp)) {
+                        break;
+                    }
+                    throw new WebToPayException(
+                        rtrim('Cannot read HTTP response: ' . $this->socketWarning('fread'), ': '),
+                        WebToPayException::E_SERVICE
+                    );
+                }
+                $offset = max(0, strlen($content) - 3);
+                $content .= $chunk;
+                if ($headerEnd === false) {
+                    $headerEnd = strpos($content, "\r\n\r\n", $offset);
+                    if ($headerEnd === false) {
+                        continue;
+                    }
+                    $bodyLength = $this->contentLength(substr($content, 0, $headerEnd));
+                }
+                if ($bodyLength !== null && strlen($content) - $headerEnd - 4 >= $bodyLength) {
+                    break;
+                }
+            }
+
+            return $content;
+        } finally {
+            fclose($fp);
+        }
     }
-}
 
-
-/**
- * Parses and validates callbacks
- */
-class WebToPay_CallbackValidator
-{
-    protected WebToPay_Sign_SignCheckerInterface $signer;
-
-    protected WebToPay_Util $util;
-
-    protected int $projectId;
-
-    protected ?string $password;
-
-    /**
-     * Constructs object
-     *
-     * @param integer $projectId
-     * @param WebToPay_Sign_SignCheckerInterface $signer
-     * @param WebToPay_Util $util
-     * @param string|null $password
-     */
-    public function __construct(
-        int $projectId,
-        WebToPay_Sign_SignCheckerInterface $signer,
-        WebToPay_Util $util,
-        ?string $password = null
-    ) {
-        $this->signer = $signer;
-        $this->util = $util;
-        $this->projectId = $projectId;
-        $this->password = $password;
-    }
-
-    /**
-     * Parses callback parameters from query parameters and checks if sign is correct.
-     * Request has parameter "data", which is signed and holds all callback parameters
-     *
-     * @param array<string, string> $requestData
-     *
-     * @return array<string, string> Parsed callback parameters
-     *
-     * @throws WebToPayException
-     * @throws WebToPay_Exception_Callback
-     */
-    public function validateAndParseData(array $requestData): array
+    private function setRemainingTimeout($fp, float $deadline): void
     {
-        if (!isset($requestData['data'])) {
-            throw new WebToPay_Exception_Callback('"data" parameter not found');
+        $remaining = $this->checkTimeout($fp, $deadline);
+        $microseconds = (int) ceil($remaining * 1000000);
+        if (!stream_set_timeout($fp, intdiv($microseconds, 1000000), $microseconds % 1000000)) {
+            throw new WebToPayException('Cannot set HTTP timeout', WebToPayException::E_SERVICE);
         }
-
-        $data = $requestData['data'];
-
-        if (isset($requestData['ss1']) || isset($requestData['ss2']) || isset($requestData['ss3'])) {
-            if (!$this->signer->checkSign($requestData)) {
-                throw new WebToPay_Exception_Callback(
-                    sprintf(
-                        'Invalid sign parameters, check $_GET length limit. Sign checker: %s',
-                        get_class($this->signer)
-                    )
-                );
-            }
-
-            $queryString = $this->util->decodeSafeUrlBase64($data);
-        } else {
-            if (null === $this->password) {
-                throw new WebToPay_Exception_Configuration('You have to provide project password');
-            }
-
-            $queryString = $this->util->decryptGCM(
-                $this->util->decodeSafeUrlBase64($data),
-                $this->password
-            );
-
-            if (null === $queryString) {
-                throw new WebToPay_Exception_Callback('Callback data decryption failed');
-            }
-        }
-        $request = $this->util->parseHttpQuery($queryString);
-
-        if (!isset($request['projectid'])) {
-            throw new WebToPay_Exception_Callback(
-                'Project ID not provided in callback',
-                WebToPayException::E_INVALID
-            );
-        }
-
-        if ((string) $request['projectid'] !== (string) $this->projectId) {
-            throw new WebToPay_Exception_Callback(
-                sprintf('Bad projectid: %s, should be: %s', $request['projectid'], $this->projectId),
-                WebToPayException::E_INVALID
-            );
-        }
-
-        if (!isset($request['type']) || !in_array($request['type'], ['micro', 'macro'], true)) {
-            $micro = (
-                isset($request['to'])
-                && isset($request['from'])
-                && isset($request['sms'])
-            );
-            $request['type'] = $micro ? 'micro' : 'macro';
-        }
-
-        return $request;
     }
 
-    /**
-     * Checks data to have all the same parameters provided in expected array
-     *
-     * @param array<string, string> $data
-     * @param array<string, string> $expected
-     *
-     * @throws WebToPayException
-     */
-    public function checkExpectedFields(array $data, array $expected): void
+    private function checkTimeout($fp, float $deadline): float
     {
-        foreach ($expected as $key => $value) {
-            $passedValue = $data[$key] ?? null;
-            // there should be non-strict comparison here
-            if ($passedValue != $value) {
-                throw new WebToPayException(
-                    sprintf('Field %s is not as expected (expected %s, got %s)', $key, $value, $passedValue)
-                );
-            }
+        $remaining = $deadline - hrtime(true) / 1e9;
+        if ($remaining <= 0 || stream_get_meta_data($fp)['timed_out']) {
+            throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
         }
+
+        return $remaining;
     }
 }

@@ -42,12 +42,73 @@ class WebToPay_CallbackValidatorTest extends TestCase
         $this->validator->validateAndParseData([]);
     }
 
+    public function invalidCallbackFields(): iterable
+    {
+        foreach (['data', 'ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'] as $field) {
+            yield $field . ' array' => [[$field => ['x']] + ['data' => 'x'], $field];
+            yield $field . ' integer' => [[$field => 1] + ['data' => 'x'], $field];
+        }
+    }
+
+    /**
+     * @dataProvider invalidCallbackFields
+     */
+    public function testRejectsNonStringFieldsBeforeVerification(array $request, string $field): void
+    {
+        $this->signer->expects($this->never())->method('checkSign');
+        $this->util->expects($this->never())->method('decodeSafeUrlBase64');
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionMessage('Invalid callback field: ' . $field);
+        $this->validator->validateAndParseData($request);
+    }
+
+    public function testNullDataIsMissing(): void
+    {
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionMessage('"data" parameter not found');
+        $this->validator->validateAndParseData(['data' => null]);
+    }
+
+    public function testDirectValidatorRejectsAnEmptyPasswordBeforeDecryption(): void
+    {
+        $validator = new WebToPay_CallbackValidator(123, $this->signer, $this->util, '');
+        $this->util->expects($this->never())->method('decryptGCM');
+        $this->expectException(WebToPay_Exception_Configuration::class);
+        $validator->validateAndParseData(['data' => 'encoded']);
+    }
+
+    public function testSignaturePlaceholdersLeaveEncryptedDataUnsigned(): void
+    {
+        $this->signer->expects($this->never())->method('checkSign');
+        $this->util->method('decodeSafeUrlBase64')->willReturn('ciphertext');
+        $this->util->expects($this->exactly(2))->method('decryptGCM')->willReturn('projectid=123');
+        $this->util->method('parseHttpQuery')->willReturn(['projectid' => '123']);
+        foreach ([null, ''] as $placeholder) {
+            $fields = array_fill_keys(['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'], $placeholder);
+            $data = $this->validator->validateAndParseData(['data' => 'encoded'] + $fields);
+            $this->assertSame('123', $data['projectid']);
+        }
+    }
+
+    public function testStaticMethodChecksDataBeforeBuildingValidator(): void
+    {
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionMessage('Invalid callback field: data');
+        WebToPay::validateAndParseData(['data' => ['x']], null, null);
+    }
+
     public function getRequestDataForCheckingSign(): iterable
     {
+        foreach (['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'] as $field) {
+            yield $field . ' contains zero' => [
+                'request' => [$field => '0'] + ['data' => 'encoded', 'ss4' => ''],
+            ];
+        }
+
         yield 'ss1' => [
             'request' => [
                 'data' => 'abcdef',
-                'ss2' => 'zxcvb',
+                'ss1' => 'zxcvb',
             ],
         ];
 
@@ -64,6 +125,20 @@ class WebToPay_CallbackValidatorTest extends TestCase
                 'ss3' => 'zxcvb',
             ],
         ];
+
+        yield 'ss4' => [
+            'request' => [
+                'data' => 'abcdef',
+                'ss4' => 'zxcvb',
+            ],
+        ];
+
+        yield 'ss4_kid without ss4' => [
+            'request' => [
+                'data' => 'abcdef',
+                'ss4_kid' => '2026-12',
+            ],
+        ];
     }
 
     /**
@@ -74,6 +149,7 @@ class WebToPay_CallbackValidatorTest extends TestCase
      */
     public function testValidateAndParseDataWithInvalidSign(array $request): void
     {
+        $this->util->expects($this->never())->method('decryptGCM');
         $this->signer->expects($this->once())
             ->method('checkSign')
             ->with($request)
@@ -120,6 +196,7 @@ class WebToPay_CallbackValidatorTest extends TestCase
             ->willReturn(null);
 
         $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionCode(WebToPayException::E_DECRYPTION);
         $this->expectExceptionMessage('Callback data decryption failed');
         $this->validator->validateAndParseData($request);
     }
@@ -217,11 +294,12 @@ class WebToPay_CallbackValidatorTest extends TestCase
 
         yield 'type is set; all additional parameters are set' => [
             'callback' => [
+                'type' => 'macro',
                 'to' => '123',
                 'from' => '456',
                 'sms' => '789',
             ],
-            'expectedType' => 'micro',
+            'expectedType' => 'macro',
         ];
 
         yield 'type is not set; only additional `to` parameter is set' => [

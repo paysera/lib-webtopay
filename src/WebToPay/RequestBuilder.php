@@ -7,8 +7,10 @@ declare(strict_types=1);
  */
 class WebToPay_RequestBuilder
 {
+    private const ORDER_ID_MAX_LENGTH = 40;
+
     private const REQUEST_SPECS = [
-        ['orderid', 40, true, ''],
+        ['orderid', self::ORDER_ID_MAX_LENGTH, true, ''],
         ['accepturl', 255, true, ''],
         ['cancelurl', 255, true, ''],
         ['callbackurl', 255, true, ''],
@@ -90,19 +92,18 @@ class WebToPay_RequestBuilder
     }
 
     /**
-     * Builds repeat request data array.
-     *
-     * This method checks all given data and generates correct request data
-     * array or raises WebToPayException on failure.
-     *
-     * @param int $orderId order id of repeated request
+     * @param int|string $orderId
      *
      * @return array<string, mixed>
      *
      * @throws WebToPayException
      */
-    public function buildRepeatRequest(int $orderId): array
+    public function buildRepeatRequest($orderId): array
     {
+        if ((!is_string($orderId) && !is_int($orderId)) || $orderId === '') {
+            throw new WebToPay_Exception_Validation('Invalid order ID', WebToPayException::E_INVALID, 'orderid');
+        }
+        $this->validateLength('orderid', (string) $orderId, self::ORDER_ID_MAX_LENGTH);
         $data['orderid'] = $orderId;
         $data['version'] = WebToPay::VERSION;
         $data['projectid'] = $this->projectId;
@@ -112,11 +113,11 @@ class WebToPay_RequestBuilder
     }
 
     /**
-     * Builds the full request url for a repeated request (including the protocol and the domain)
+     * @param int|string $orderId
      *
      * @throws WebToPayException
      */
-    public function buildRepeatRequestUrlFromOrderId(int $orderId): string
+    public function buildRepeatRequestUrlFromOrderId($orderId): string
     {
         $request = $this->buildRepeatRequest($orderId);
 
@@ -144,14 +145,7 @@ class WebToPay_RequestBuilder
             }
 
             if (!empty($data[$name])) {
-                if (strlen((string) $data[$name]) > $maxlen) {
-                    throw new WebToPay_Exception_Validation(sprintf(
-                        "'%s' value is too long (%d), %d characters allowed.",
-                        $name,
-                        strlen((string) $data[$name]),
-                        $maxlen
-                    ), WebToPayException::E_MAXLEN, $name);
-                }
+                $this->validateLength($name, (string) $data[$name], $maxlen);
 
                 if ($regexp !== ''  && !preg_match($regexp, (string) $data[$name])) {
                     throw new WebToPay_Exception_Validation(
@@ -161,6 +155,18 @@ class WebToPay_RequestBuilder
                     );
                 }
             }
+        }
+    }
+
+    private function validateLength(string $name, string $value, int $maxLength): void
+    {
+        $length = strlen($value);
+        if ($length > $maxLength) {
+            throw new WebToPay_Exception_Validation(
+                sprintf("'%s' value is too long (%d), %d characters allowed.", $name, $length, $maxLength),
+                WebToPayException::E_MAXLEN,
+                $name
+            );
         }
     }
 

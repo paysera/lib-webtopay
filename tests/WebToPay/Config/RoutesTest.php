@@ -51,6 +51,7 @@ class WebToPay_RoutesTest extends TestCase
             'getPaymentRoute' => 'https://payment.paysera.net/',
             'getPaymentMethodListRoute' => 'https://payment-method-list.paysera.net/',
             'getSmsAnswerRoute' => 'https://sms-answer.paysera.net/',
+            'getCallbackSigningKeysRoute' => 'https://default-keys.paysera.net/',
         ];
 
         $env = 'test';
@@ -59,6 +60,7 @@ class WebToPay_RoutesTest extends TestCase
             'payment' => $expected['getPaymentRoute'],
             'paymentMethodList' => $expected['getPaymentMethodListRoute'],
             'smsAnswer' => $expected['getSmsAnswerRoute'],
+            'callbackSigningKeys' => $expected['getCallbackSigningKeysRoute'],
         ];
         $customRoutes = [];
 
@@ -75,6 +77,7 @@ class WebToPay_RoutesTest extends TestCase
             'getPaymentRoute' => 'https://custom-payment.paysera.net/',
             'getPaymentMethodListRoute' => 'https://custom-payment-method-list.paysera.net/',
             'getSmsAnswerRoute' => 'https://custom-sms-answer.paysera.net/',
+            'getCallbackSigningKeysRoute' => 'https://custom-keys.paysera.net/',
         ];
 
         $customRoutes = [
@@ -82,6 +85,7 @@ class WebToPay_RoutesTest extends TestCase
             'payment' => $expected['getPaymentRoute'],
             'paymentMethodList' => $expected['getPaymentMethodListRoute'],
             'smsAnswer' => $expected['getSmsAnswerRoute'],
+            'callbackSigningKeys' => $expected['getCallbackSigningKeysRoute'],
         ];
 
         yield 'only custom vars' => [
@@ -97,10 +101,27 @@ class WebToPay_RoutesTest extends TestCase
             'getPaymentRoute' => 'https://payment.paysera.net/',
             'getPaymentMethodListRoute' => 'https://payment-method-list.paysera.net/',
             'getSmsAnswerRoute' => 'https://sms-answer.paysera.net/',
+            'getCallbackSigningKeysRoute' => 'https://keys.paysera.net/',
         ];
         $customRoutes = [];
 
         $envFile = dirname(__FILE__) . '/.routes-test.env';
+
+        yield 'production key list override' => [
+            WebToPay_Config::PRODUCTION,
+            $envFile,
+            $defaults,
+            [],
+            ['getCallbackSigningKeysRoute' => 'https://prod-keys.paysera.net/'],
+        ];
+
+        yield 'sandbox key list override' => [
+            WebToPay_Config::SANDBOX,
+            $envFile,
+            $defaults,
+            [],
+            ['getCallbackSigningKeysRoute' => 'https://sandbox-keys.paysera.net/'],
+        ];
 
         yield 'only env vars' => [
             $env,
@@ -115,6 +136,7 @@ class WebToPay_RoutesTest extends TestCase
             'getPaymentRoute' => 'https://custom-payment.paysera.net/',
             'getPaymentMethodListRoute' => 'https://custom-payment-method-list.paysera.net/',
             'getSmsAnswerRoute' => 'https://custom-sms-answer.paysera.net/',
+            'getCallbackSigningKeysRoute' => 'https://custom-keys.paysera.net/',
         ];
 
         $customRoutes = [
@@ -122,6 +144,7 @@ class WebToPay_RoutesTest extends TestCase
             'payment' => $expected['getPaymentRoute'],
             'paymentMethodList' => $expected['getPaymentMethodListRoute'],
             'smsAnswer' => $expected['getSmsAnswerRoute'],
+            'callbackSigningKeys' => $expected['getCallbackSigningKeysRoute'],
         ];
 
         yield 'customs on isset env vars' => [
@@ -137,12 +160,14 @@ class WebToPay_RoutesTest extends TestCase
             'getPaymentRoute' => 'https://payment.paysera.net/',
             'getPaymentMethodListRoute' => 'https://default-payment-method-list.paysera.net/',
             'getSmsAnswerRoute' => 'https://default-sms-answer.paysera.net/',
+            'getCallbackSigningKeysRoute' => 'https://default-keys.paysera.net/',
         ];
         $customRoutes = [];
 
         $defaults = [
             'paymentMethodList' => $expected['getPaymentMethodListRoute'],
             'smsAnswer' => $expected['getSmsAnswerRoute'],
+            'callbackSigningKeys' => $expected['getCallbackSigningKeysRoute'],
         ];
 
         $envFile = dirname(__FILE__) . '/.non-full-routes-test.env';
