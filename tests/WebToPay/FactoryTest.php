@@ -34,7 +34,7 @@ class WebToPay_FactoryTest extends TestCase {
      */
     public function testGetCallbackValidator() {
         $validator = $this->factory->getCallbackValidator();
-        $this->assertSame($validator, $this->factory->getCallbackValidator());
+        $this->assertNotSame($validator, $this->factory->getCallbackValidator());
         $this->assertInstanceOf('WebToPay_CallbackValidator', $validator);
     }
 
@@ -44,6 +44,7 @@ class WebToPay_FactoryTest extends TestCase {
     public function testGetRequestBuilder() {
         $builder = $this->factory->getRequestBuilder();
         $this->assertSame($builder, $this->factory->getRequestBuilder());
+        $this->assertNotSame($builder, $this->factory->useSandbox(true)->getRequestBuilder());
         $this->assertInstanceOf('WebToPay_RequestBuilder', $builder);
     }
 
@@ -53,6 +54,7 @@ class WebToPay_FactoryTest extends TestCase {
     public function testGetSmsAnswerSender() {
         $sender = $this->factory->getSmsAnswerSender();
         $this->assertSame($sender, $this->factory->getSmsAnswerSender());
+        $this->assertNotSame($sender, $this->factory->useSandbox(true)->getSmsAnswerSender());
         $this->assertInstanceOf('WebToPay_SmsAnswerSender', $sender);
     }
 
@@ -62,6 +64,7 @@ class WebToPay_FactoryTest extends TestCase {
     public function testGetPaymentMethodListProvider() {
         $provider = $this->factory->getPaymentMethodListProvider();
         $this->assertSame($provider, $this->factory->getPaymentMethodListProvider());
+        $this->assertNotSame($provider, $this->factory->useSandbox(true)->getPaymentMethodListProvider());
         $this->assertInstanceOf('WebToPay_PaymentMethodListProvider', $provider);
     }
 

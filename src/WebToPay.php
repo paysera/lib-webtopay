@@ -199,13 +199,13 @@ class WebToPay {
             }
 
             if ($logFile) {
-                self::log('OK', http_build_query($data, '', '&'), $logFile);
+                self::log('OK', 'CALLBACK', $logFile);
             }
             return $data;
 
         } catch (WebToPayException $exception) {
-        	if ($logFile && $exception->getCode() != WebToPayException::E_DEPRECATED_USAGE) {
-                self::log('ERR', $exception . "\nQuery: " . http_build_query($query, '', '&'), $logFile);
+            if ($logFile) {
+                self::log('ERR', self::formatLogError($exception), $logFile);
             }
             throw $exception;
         }
@@ -223,6 +223,7 @@ class WebToPay {
      * @throws WebToPayException
      */
     public static function validateAndParseData(array $query, $projectId, $password) {
+        WebToPay_CallbackValidator::validateRequestFields($query);
         $factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
         $validator = $factory->getCallbackValidator();
         $data = $validator->validateAndParseData($query);
@@ -253,12 +254,12 @@ class WebToPay {
             $factory->getSmsAnswerSender()->sendAnswer($smsId, $text);
 
             if ($logFile) {
-                self::log('OK', 'SMS ANSWER ' . $smsId . ' ' . $text, $logFile);
+                self::log('OK', 'SMS ANSWER', $logFile);
             }
 
         } catch (WebToPayException $e) {
             if ($logFile) {
-                self::log('ERR', 'SMS ANSWER ' . $e, $logFile);
+                self::log('ERR', 'SMS ANSWER ' . self::formatLogError($e), $logFile);
             }
             throw $e;
         }
@@ -279,6 +280,13 @@ class WebToPay {
     public static function getPaymentMethodList($projectId, $currency = 'EUR') {
         $factory = new WebToPay_Factory(array('projectId' => $projectId));
         return $factory->getPaymentMethodListProvider()->getPaymentMethodList($currency);
+    }
+
+    private static function formatLogError(WebToPayException $exception) {
+        $message = $exception->getCode() === WebToPayException::E_SMS_ANSWER
+            ? 'SMS answer failed'
+            : str_replace(array("\r", "\n"), ' ', $exception->getMessage());
+        return sprintf('%s (%d): %s', get_class($exception), $exception->getCode(), $message);
     }
 
     /**

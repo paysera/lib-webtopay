@@ -30,10 +30,14 @@ class WebToPay_WebClientTlsTest_ClientWithoutCa extends WebToPay_WebClientTlsTes
     }
 }
 
+class WebToPay_WebClientTlsTest_ClientWithShortTimeout extends WebToPay_WebClientTlsTest_Client {
+    const KEY_DOWNLOAD_TIMEOUT = 1;
+}
+
 class WebToPay_WebClientTlsTest_ClientWithTwoBundles extends WebToPay_WebClientTlsTest_Client {
 
     public function getCaFileCandidates($withDefaultStore) {
-        return array('/first-bundle.pem', '/second-bundle.pem');
+        return array('/first-bundle.pem', $this->caFile === null ? '/second-bundle.pem' : $this->caFile);
     }
 }
 
@@ -131,7 +135,7 @@ class WebToPay_WebClientTlsTest extends TestCase {
     public function testCurlRefusesACertificateItDoesNotTrust() {
         $this->requireCurl();
 
-        $this->assertRefused(new WebToPay_WebClientTlsTest_Client(null, true), $this->getUri('127.0.0.1'), true);
+        $this->assertRefused(new WebToPay_WebClientTlsTest_Client(null, true), $this->getUri('127.0.0.1'));
     }
 
     public function testCurlAcceptsACertificateFromTheConfiguredCaFile() {
@@ -148,8 +152,7 @@ class WebToPay_WebClientTlsTest extends TestCase {
 
         $message = $this->assertRefused(
             new WebToPay_WebClientTlsTest_Client($server['certificate'], true),
-            $this->getUri('127.0.0.1', 'example.test'),
-            true
+            $this->getUri('127.0.0.1', 'example.test')
         );
 
         $this->assertEachAttemptNamed($message, $server['certificate'], true);
@@ -169,8 +172,7 @@ class WebToPay_WebClientTlsTest extends TestCase {
         $this->requireCurl();
         $message = $this->assertRefused(
             new WebToPay_WebClientTlsTest_ClientWithTwoBundles(null, true),
-            'https://127.0.0.1:' . $this->getClosedPort() . '/download/callback-signing-keys.json',
-            true
+            'https://127.0.0.1:' . $this->getClosedPort() . '/download/callback-signing-keys.json'
         );
 
         $this->assertSame(1, preg_match('#/first-bundle\.pem: #', $message), $message);
@@ -184,6 +186,66 @@ class WebToPay_WebClientTlsTest extends TestCase {
         );
 
         $this->assertSame(1, preg_match('#/second-bundle\.pem: #', $message), $message);
+    }
+
+    public function testStreamCanUseASecondBundleAfterAnUnreadableFirstBundle() {
+        $server = $this->getServer();
+        $client = new WebToPay_WebClientTlsTest_ClientWithTwoBundles($server['certificate'], false);
+
+        $this->assertSame(self::KEY_LIST, $client->getKeyMaterial($this->getUri('127.0.0.1')));
+    }
+
+    public function testCurlCanUseASecondBundleAfterAnUnreadableFirstBundle() {
+        $this->requireCurl();
+        $server = $this->getServer();
+        $client = new WebToPay_WebClientTlsTest_ClientWithTwoBundles($server['certificate'], true);
+
+        $this->assertSame(self::KEY_LIST, $client->getKeyMaterial($this->getUri('127.0.0.1')));
+    }
+
+    public function testQueryParametersAreAbsentFromTheConnectionError() {
+        $client = new WebToPay_WebClient();
+        try {
+            $client->get('http://127.0.0.1:' . $this->getClosedPort() . '/answer', array('transaction' => 'private'));
+            $this->fail('Expected a connection failure');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            $this->assertFalse(strpos($exception->getMessage(), 'transaction'));
+        }
+    }
+
+    public function testCurlReportsTheHttpStatus() {
+        $this->requireCurl();
+        $server = $this->getServer();
+        $client = new WebToPay_WebClientTlsTest_Client($server['certificate'], true);
+        try {
+            $client->getKeyMaterial($this->getUri('127.0.0.1') . '?unavailable');
+            $this->fail('Expected a service error');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            $this->assertNotFalse(strpos($exception->getMessage(), 'HTTP 503'));
+        }
+    }
+
+    public function testStreamStopsASlowResponseAtTheDownloadDeadline() {
+        $this->assertSlowResponseTimesOut(false);
+    }
+
+    public function testCurlStopsASlowResponseAtTheDownloadDeadline() {
+        $this->requireCurl();
+        $this->assertSlowResponseTimesOut(true);
+    }
+
+    private function assertSlowResponseTimesOut($curl) {
+        $server = self::startServer('127.0.0.1');
+        $client = new WebToPay_WebClientTlsTest_ClientWithShortTimeout($server['certificate'], $curl);
+        try {
+            $client->getKeyMaterial('https://127.0.0.1:' . $server['port'] . '/slow');
+            $this->fail('Expected a download timeout');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            $this->assertNotFalse(strpos($exception->getMessage(), 'timed out'), $exception->getMessage());
+        }
     }
 
     /**
@@ -215,33 +277,18 @@ class WebToPay_WebClientTlsTest extends TestCase {
         }
     }
 
-    /**
-     * @param WebToPay_WebClient $client
-     * @param string $uri
-     * @param boolean $byCurl
-     *
-     * @return string
-     */
-    private function assertRefused(WebToPay_WebClient $client, $uri, $byCurl = false) {
+    private function assertRefused(WebToPay_WebClient $client, $uri) {
         try {
             $client->getKeyMaterial($uri);
         } catch (WebToPayException $exception) {
-            $this->assertSame(WebToPayException::E_INVALID, $exception->getCode());
-            $this->assertSame($byCurl, strpos($exception->getMessage(), $uri) !== false, $exception->getMessage());
-            $this->assertNotRegExpCompatible('#certificate: $#', $exception->getMessage());
-            return $exception->getMessage();
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            $this->assertSame('Cannot establish a verified connection to the signing key service', $exception->getMessage());
+            $this->assertNotNull($exception->getPrevious());
+            return $exception->getPrevious()->getMessage();
         }
         $this->fail('Expected a refusal of ' . $uri);
 
         return '';
-    }
-
-    /**
-     * @param string $pattern
-     * @param string $text
-     */
-    private function assertNotRegExpCompatible($pattern, $text) {
-        $this->assertSame(0, preg_match($pattern, $text), $text);
     }
 
     /**
@@ -337,8 +384,20 @@ while (true) {
     if ($client === false) {
         continue;
     }
-    fread($client, 8192);
-    fwrite($client, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" . ' . var_export(self::KEY_LIST, true) . ');
+    $request = fread($client, 8192);
+    if (strpos($request, "?unavailable") !== false) {
+        fwrite($client, "HTTP/1.0 503 Service Unavailable\r\n\r\n");
+    } elseif (strpos($request, "GET /slow ") === 0) {
+        fwrite($client, "HTTP/1.0 200 OK\r\n\r\n");
+        for ($i = 0; $i < 10; $i++) {
+            usleep(200000);
+            if (!@fwrite($client, ".")) {
+                break;
+            }
+        }
+    } else {
+        fwrite($client, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" . ' . var_export(self::KEY_LIST, true) . ');
+    }
     fclose($client);
 }
 ';

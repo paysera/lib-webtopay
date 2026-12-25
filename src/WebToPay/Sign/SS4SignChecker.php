@@ -11,7 +11,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     /**
      * @var array
      */
-    protected $keysById;
+    protected $keysById = array();
 
     /**
      * @var WebToPay_Util
@@ -23,15 +23,20 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      * @param WebToPay_Util $util
      */
     public function __construct(array $keysById, WebToPay_Util $util) {
-        $this->keysById = $keysById;
         $this->util = $util;
+        foreach ($keysById as $keyId => $key) {
+            $publicKey = $this->loadPublicKey($key);
+            $this->keysById[$keyId] = $publicKey === false
+                ? null
+                : array('alg' => $key['alg'], 'public_key' => $publicKey);
+        }
     }
 
     /**
      * @param string $keyListJson
      * @param WebToPay_Util $util
      *
-     * @return WebToPay_Sign_SS4SignChecker|null
+     * @return WebToPay_Sign_SS4SignChecker
      *
      * @throws WebToPayException
      */
@@ -41,20 +46,25 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
                 'The JSON extension is required to read the callback signing key list'
             );
         }
-        if (!self::isKeyListShape($keyListJson)) {
-            throw new WebToPayException('Cannot read the callback signing key list');
+        $keyList = is_string($keyListJson) ? json_decode($keyListJson) : null;
+        if (!is_object($keyList) || !isset($keyList->keys) || !is_array($keyList->keys)) {
+            throw new WebToPayException('Cannot read the callback signing key list', WebToPayException::E_SERVICE);
         }
-        $keyList = json_decode($keyListJson, true);
 
         $keysById = array();
-        foreach ($keyList['keys'] as $key) {
-            if (!self::isValidKeyEntry($key) || isset($keysById[$key['kid']])) {
-                throw new WebToPayException('Invalid entry in the callback signing key list');
+        foreach ($keyList->keys as $key) {
+            if (!isset($key->kid) || !is_string($key->kid) || preg_match(self::KEY_ID_PATTERN, $key->kid) !== 1) {
+                continue;
             }
-            $keysById[$key['kid']] = array('alg' => $key['alg'], 'public_key' => $key['public_key']);
+            $keysById[$key->kid] = isset($keysById[$key->kid]) ? array() : (array) $key;
         }
 
-        return count($keysById) > 0 ? new self($keysById, $util) : null;
+        $checker = new self($keysById, $util);
+        if (!array_filter($checker->keysById)) {
+            throw new WebToPayException('No usable key in the callback signing key list', WebToPayException::E_SERVICE);
+        }
+
+        return $checker;
     }
 
     /**
@@ -62,19 +72,26 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
      *
      * @return boolean
      *
-     * @throws WebToPay_Exception_Callback
+     * @throws WebToPayException
      */
     public function checkSign(array $request) {
         foreach (array('data', 'ss4', 'ss4_kid') as $field) {
-            if (!isset($request[$field]) || !is_string($request[$field]) || $request[$field] === '') {
-                throw new WebToPay_Exception_Callback(
-                    'Not enough parameters in callback: ss4 and ss4_kid are required. '
-                    . 'Set Used documentation version to 4.0 in your Paysera project settings'
-                );
+            if (!array_key_exists($field, $request)) {
+                $message = 'Missing callback field: ' . $field;
+                if ($field === 'ss4') {
+                    $message .= '. Read Callback signatures in the README before changing Used documentation version to 4.0.';
+                }
+                throw new WebToPay_Exception_Callback($message);
+            }
+            if (!is_string($request[$field]) || $request[$field] === '') {
+                throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
             }
         }
 
         if (!isset($this->keysById[$request['ss4_kid']])) {
+            if (array_key_exists($request['ss4_kid'], $this->keysById)) {
+                throw new WebToPayException('Unusable callback signing key', WebToPayException::E_SERVICE);
+            }
             throw new WebToPay_Exception_Callback(
                 preg_match(self::KEY_ID_PATTERN, $request['ss4_kid']) === 1
                     ? 'Unknown callback signing key id: ' . $request['ss4_kid']
@@ -90,7 +107,7 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
         $ok = openssl_verify(
             $request['data'],
             $signature,
-            $this->loadPublicKey($key),
+            $key['public_key'],
             $this->getAlgorithm($key['alg'])
         );
 
@@ -119,45 +136,23 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     }
 
     /**
-     * @param mixed $keyListJson
-     *
-     * @return boolean
-     */
-    protected static function isKeyListShape($keyListJson) {
-        $keyList = is_string($keyListJson) ? json_decode($keyListJson) : null;
-
-        return is_object($keyList) && property_exists($keyList, 'keys') && is_array($keyList->keys);
-    }
-
-    /**
-     * @param mixed $key
-     *
-     * @return boolean
-     */
-    protected static function isValidKeyEntry($key) {
-        return is_array($key)
-            && isset($key['kid'], $key['alg'], $key['public_key'])
-            && is_string($key['kid'])
-            && is_string($key['alg'])
-            && is_string($key['public_key'])
-            && preg_match(self::KEY_ID_PATTERN, $key['kid']) === 1;
-    }
-
-    /**
      * @param array $key
      *
-     * @return resource|OpenSSLAsymmetricKey
-     *
-     * @throws WebToPay_Exception_Callback
+     * @return resource|OpenSSLAsymmetricKey|false
      */
     protected function loadPublicKey(array $key) {
-        if (strpos($key['public_key'], self::PEM_PUBLIC_KEY_PREFIX) !== 0) {
-            throw new WebToPay_Exception_Callback('Callback signing key is not a PEM public key');
+        if (
+            !isset($key['alg'], $key['public_key'])
+            || !is_string($key['alg'])
+            || !is_string($key['public_key'])
+            || strpos($key['public_key'], self::PEM_PUBLIC_KEY_PREFIX) !== 0
+        ) {
+            return false;
         }
         $publicKey = openssl_pkey_get_public($key['public_key']);
         $details = $publicKey !== false ? openssl_pkey_get_details($publicKey) : false;
         if ($details === false || !$this->matchesAlgorithm($details, $key['alg'])) {
-            throw new WebToPay_Exception_Callback('Callback signing key does not match its algorithm ' . $key['alg']);
+            return false;
         }
 
         return $publicKey;

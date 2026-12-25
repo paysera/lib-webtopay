@@ -45,25 +45,31 @@ class WebToPay_CallbackValidator {
         $this->password = $password;
     }
 
-    /**
-     * Parses callback parameters from query parameters and checks if sign is correct.
-     * Request has parameter "data", which is signed and holds all callback parameters
-     *
-     * @param array $requestData
-     *
-     * @return array Parsed callback parameters
-     *
-     * @throws WebToPayException
-     * @throws WebToPay_Exception_Callback
-     */
-    public function validateAndParseData(array $requestData) {
+    public static function validateRequestFields(array $requestData) {
         if (!isset($requestData['data'])) {
             throw new WebToPay_Exception_Callback('"data" parameter not found');
         }
+        foreach (array('data', 'ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid') as $field) {
+            if (array_key_exists($field, $requestData) && !is_string($requestData[$field])) {
+                throw new WebToPay_Exception_Callback('"' . $field . '" parameter must be a string');
+            }
+        }
+        if ($requestData['data'] === '') {
+            throw new WebToPay_Exception_Callback('"data" parameter is empty');
+        }
+    }
 
+    public function validateAndParseData(array $requestData) {
+        self::validateRequestFields($requestData);
         $data = $requestData['data'];
 
-        if (isset($requestData['ss1']) || isset($requestData['ss2']) || isset($requestData['ss4'])) {
+        if (
+            isset($requestData['ss1'])
+            || isset($requestData['ss2'])
+            || isset($requestData['ss3'])
+            || isset($requestData['ss4'])
+            || isset($requestData['ss4_kid'])
+        ) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback('Invalid sign parameters, check $_GET length limit');
             }

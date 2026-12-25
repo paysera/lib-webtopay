@@ -13,38 +13,49 @@ if ('callback' == $answer) {
         $orderId = isset($response['orderid']) ? $response['orderid'] : null;
 
         $data = load_data();
-        if ($orderId == '' || !isset($data['orders'][$orderId])) {
+        if (!is_string($orderId) || $orderId === '' || !isset($data['orders'][$orderId])) {
             throw new Exception('Order with this ID not found');
         }
         $order = $data['orders'][$orderId];
 
-        if ($response['status'] == 1) {
-            if ($order['status'] === 'done') {
-                echo 'OK';
-            } else {
-                if (
-                    $response['test'] != $config['test']
-                    || $response['amount'] != $order['item']['price']
-                    || $response['currency'] != $order['item']['currency']
-                    || $response['status'] != 1
-                ) {
-                    throw new Exception('Some values are not as expected');
-                }
-
-                $order['response'] = $response;
-                $order['status'] = 'done';
-
-                $data['orders'][$orderId] = $order;
-                save_data($data);
-
-                echo 'OK';
+        if (!isset($response['status'])) {
+            throw new Exception('Missing callback status');
+        }
+        if ($response['status'] === '1' || $response['status'] === '5') {
+            if (
+                !isset($response['test'], $response['amount'], $response['currency'])
+                || $response['test'] !== (string) $config['test']
+                || $response['amount'] !== (string) $order['item']['price']
+                || $response['currency'] !== $order['item']['currency']
+            ) {
+                throw new Exception('Unexpected test mode, order amount or currency');
             }
-        } elseif ($response['status'] == 3) {
+            if ($response['status'] === '5') {
+                $refund = array();
+                foreach (array('requestid', 'refund_timestamp', 'refund_amount', 'refund_currency') as $field) {
+                    if (!isset($response[$field]) || !is_string($response[$field]) || $response[$field] === '') {
+                        throw new Exception('Missing refund details');
+                    }
+                    $refund[$field] = $response[$field];
+                }
+                if (!isset($order['refunds']) || !in_array($refund, $order['refunds'], true)) {
+                    $order['refunds'][] = $refund;
+                }
+                $order['status'] = 'refund reported';
+            } elseif (!isset($order['response'])) {
+                $order['response'] = $response;
+                $order['status'] = isset($order['refunds']) ? 'refund reported' : 'done';
+            }
+            $data['orders'][$orderId] = $order;
+            save_data($data);
+            echo 'OK';
+        } elseif ($response['status'] === '3') {
             $data['orders'][$orderId]['additionalResponse'] = $response;
             save_data($data);
         }
     } catch (Exception $e) {
-        echo 'FAIL ' . $e->getMessage();
+        error_log($e->getMessage());
+        echo 'FAIL';
     }
 } else if ('accept' == $answer) {
     try {

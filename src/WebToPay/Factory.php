@@ -46,19 +46,9 @@ class WebToPay_Factory {
     protected $webClient = null;
 
     /**
-     * @var WebToPay_CallbackValidator
-     */
-    protected $callbackValidator = null;
-
-    /**
      * @var WebToPay_RequestBuilder
      */
     protected $requestBuilder = null;
-
-    /**
-     * @var WebToPay_Sign_SignCheckerInterface
-     */
-    protected $signer = null;
 
     /**
      * @var WebToPay_SmsAnswerSender
@@ -96,43 +86,38 @@ class WebToPay_Factory {
     }
 
     /**
-     * If passed true the factory will use sandbox when constructing URLs
-     *
      * @param $enableSandbox
      * @return self
      */
     public function useSandbox($enableSandbox)
     {
-        if ($enableSandbox) {
-            $this->environment = self::ENV_SANDBOX;
-        } else {
-            $this->environment = self::ENV_PRODUCTION;
+        $environment = $enableSandbox ? self::ENV_SANDBOX : self::ENV_PRODUCTION;
+        if ($this->environment !== $environment) {
+            $this->environment = $environment;
+            $this->urlBuilder = null;
+            $this->requestBuilder = null;
+            $this->smsAnswerSender = null;
+            $this->paymentMethodListProvider = null;
         }
         return $this;
     }
 
     /**
-     * Creates or gets callback validator instance
-     *
      * @return WebToPay_CallbackValidator
      *
      * @throws WebToPay_Exception_Configuration
      */
     public function getCallbackValidator() {
-        if ($this->callbackValidator === null) {
-            if (!isset($this->configuration['projectId'])) {
-                throw new WebToPay_Exception_Configuration('You have to provide project ID');
-            }
-
-            $this->callbackValidator = new WebToPay_CallbackValidator(
-                $this->configuration['projectId'],
-                $this->getSigner(),
-                $this->getUtil(),
-                isset($this->configuration['password']) ? $this->configuration['password'] : null
-            );
+        if (!isset($this->configuration['projectId'])) {
+            throw new WebToPay_Exception_Configuration('You have to provide project ID');
         }
 
-        return $this->callbackValidator;
+        return new WebToPay_CallbackValidator(
+            $this->configuration['projectId'],
+            $this->getSigner(),
+            $this->getUtil(),
+            isset($this->configuration['password']) ? $this->configuration['password'] : null
+        );
     }
 
     /**
@@ -224,15 +209,12 @@ class WebToPay_Factory {
      * @throws WebToPayException
      */
     protected function getSigner() {
-        if ($this->signer === null) {
-            if (!function_exists('openssl_pkey_get_public')) {
-                throw new WebToPay_Exception_Configuration(
-                    'The OpenSSL extension is required to check callback signatures'
-                );
-            }
-            $this->signer = $this->createSigner();
+        if (!function_exists('openssl_pkey_get_public')) {
+            throw new WebToPay_Exception_Configuration(
+                'The OpenSSL extension is required to check callback signatures'
+            );
         }
-        return $this->signer;
+        return $this->createSigner();
     }
 
     /**
@@ -246,12 +228,10 @@ class WebToPay_Factory {
             return $this->createSignerFromSavedKeyList($savedKeyListFile);
         }
 
-        $signer = WebToPay_Sign_SS4SignChecker::createFromKeyList(
+        return WebToPay_Sign_SS4SignChecker::createFromKeyList(
             $this->getWebClient()->getKeyMaterial($this->getCallbackSigningKeysUrl()),
             $this->getUtil()
         );
-
-        return $signer !== null ? $signer : $this->createLegacySigner();
     }
 
     /**
@@ -264,29 +244,14 @@ class WebToPay_Factory {
     protected function createSignerFromSavedKeyList($file) {
         $keyList = @file_get_contents($file);
         if ($keyList === false) {
-            throw new WebToPayException('Cannot read the saved callback signing key list ' . $file);
+            throw new WebToPay_Exception_Configuration('Cannot read the saved callback signing key list');
         }
 
-        $signer = WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, $this->getUtil());
-        if ($signer === null) {
-            throw new WebToPayException('The saved callback signing key list has no key: ' . $file);
+        try {
+            return WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, $this->getUtil());
+        } catch (WebToPayException $exception) {
+            throw new WebToPay_Exception_Configuration('Invalid saved callback signing key list', 0, $exception);
         }
-
-        return $signer;
-    }
-
-    /**
-     * @return WebToPay_Sign_SS2SignChecker
-     *
-     * @throws WebToPayException
-     */
-    protected function createLegacySigner() {
-        $publicKey = $this->getWebClient()->getKeyMaterial($this->getUrlBuilder()->buildForPublicKey());
-        if (!$publicKey) {
-            throw new WebToPayException('Cannot download public key from WebToPay website');
-        }
-
-        return new WebToPay_Sign_SS2SignChecker($publicKey, $this->getUtil());
     }
 
     /**
@@ -297,7 +262,7 @@ class WebToPay_Factory {
             $file = (string) $this->configuration['callbackSigningKeysFile'];
             if (preg_match('#^[A-Za-z][A-Za-z0-9+.-]+:#', $file) === 1) {
                 throw new WebToPay_Exception_Configuration(
-                    'The saved callback signing key list must be a local file path: ' . $file
+                    'The saved callback signing key list must be a local file path'
                 );
             }
 
@@ -314,7 +279,7 @@ class WebToPay_Factory {
     /**
      * @return boolean
      */
-    private function isCallbackSigningKeysFileConfigured() {
+    protected function isCallbackSigningKeysFileConfigured() {
         return isset($this->configuration['callbackSigningKeysFile'])
             && (string) $this->configuration['callbackSigningKeysFile'] !== '';
     }

@@ -24,37 +24,59 @@ class WebToPay_CallbackValidatorTest extends TestCase {
      */
     protected $validator;
 
-    /**
-     * Sets up this test
-     */
-    public function setUp(): void {
-        $this->signer = $this->createMock('WebToPay_Sign_SignCheckerInterface');
-        $this->util = $this->createMock(
-            'WebToPay_Util',
-            array('decodeSafeUrlBase64', 'parseHttpQuery', 'decryptGCM')
-        );
+    /** @before */
+    public function createValidator() {
+        $this->signer = $this->getMockBuilder('WebToPay_Sign_SignCheckerInterface')->getMock();
+        $this->util = $this->getMockBuilder('WebToPay_Util')->getMock();
         $this->validator = new WebToPay_CallbackValidator(123, $this->signer, $this->util, self::PROJECT_PASSWORD);
+    }
+
+    private function assertRefused(array $request, $message) {
+        try {
+            $this->validator->validateAndParseData($request);
+            $this->fail('The callback was accepted');
+        } catch (WebToPay_Exception_Callback $exception) {
+            $this->assertSame($message, $exception->getMessage());
+        }
+    }
+
+    public function testNonStringFieldsAreRefusedBeforeDecodingOrCheckingSignatures() {
+        $this->util->expects($this->never())->method($this->anything());
+        $this->signer->expects($this->never())->method('checkSign');
+        foreach (array('data', 'ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid') as $field) {
+            $request = array('data' => 'abcdef');
+            $request[$field] = array('x');
+            $this->assertRefused($request, '"' . $field . '" parameter must be a string');
+        }
+    }
+
+    public function testSs3AndKeyIdAreTreatedAsSignatureFields() {
+        $this->signer->expects($this->exactly(2))->method('checkSign')->will($this->returnValue(false));
+        $this->util->expects($this->never())->method($this->anything());
+        foreach (array('ss3', 'ss4_kid') as $field) {
+            $this->assertRefused(
+                array('data' => 'abcdef', $field => 'x'),
+                'Invalid sign parameters, check $_GET length limit'
+            );
+        }
     }
 
     /**
      * Exception should be thrown on invalid sign
      */
     public function testValidateAndParseDataWithInvalidSign() {
-        $this->expectException(WebToPay_Exception_Callback::class);
         $request = array('data' => 'abcdef', 'sign' => 'qwerty', 'ss1'=> 'zxcvb');
 
         $this->signer->expects($this->once())->method('checkSign')->with($request)->will($this->returnValue(false));
         $this->util->expects($this->never())->method($this->anything());
 
-        $this->validator->validateAndParseData($request);
+        $this->assertRefused($request, 'Invalid sign parameters, check $_GET length limit');
     }
 
     /**
      * Exception should be thrown if project ID does not match expected one
      */
     public function testValidateAndParseDataWithInvalidProject() {
-        $this->expectException(WebToPay_Exception_Callback::class);
-
         $request = array('data' => 'abcdef', 'sign' => 'qwerty', 'ss1' => 'randomChecksum');
         $parsed = array('projectid' => 456);
 
@@ -62,7 +84,7 @@ class WebToPay_CallbackValidatorTest extends TestCase {
         $this->util->expects($this->once())->method('decodeSafeUrlBase64')->with('abcdef')->will($this->returnValue('zxc'));
         $this->util->expects($this->once())->method('parseHttpQuery')->with('zxc')->will($this->returnValue($parsed));
 
-        $this->validator->validateAndParseData($request);
+        $this->assertRefused($request, 'Bad projectid: 456, should be: 123');
     }
 
     /**
@@ -100,16 +122,15 @@ class WebToPay_CallbackValidatorTest extends TestCase {
      * Exception should be thrown if decryption has failed
      */
     public function testValidateAndParseDataWithDecryptionFailure() {
-        $this->expectException(WebToPay_Exception_Callback::class);
-
         $urlSafeEncodedString = 'ASdzxc+awej_lqkweQWesa==';
         $encryptedDataString = 'ASdzxc+awej_lqkweQWesa==';
         $request = array('data' => $encryptedDataString);
 
         $this->util->expects($this->once())->method('decodeSafeUrlBase64')->with($urlSafeEncodedString)->will($this->returnValue($encryptedDataString));
-        $this->util->expects($this->once())->method('decryptGCM')->with($encryptedDataString, self::PROJECT_PASSWORD)->will($this->returnValue(false));
+        $this->util->expects($this->once())->method('decryptGCM')->with($encryptedDataString, self::PROJECT_PASSWORD)->will($this->returnValue(null));
+        $this->util->expects($this->never())->method('parseHttpQuery');
 
-        $this->validator->validateAndParseData($request);
+        $this->assertRefused($request, 'Callback data decryption failed');
     }
 
     /**

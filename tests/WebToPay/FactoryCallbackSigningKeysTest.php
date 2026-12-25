@@ -129,17 +129,32 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         });
     }
 
-    public function testEmptyListChecksSs2WithThePublicKey() {
-        list($privateKey, $publicKey) = $this->createRsaKeyPair(2048);
+    public function testEmptyListStopsWithoutDownloadingTheLegacyKey() {
+        $factory = $this->createFactory(array(self::KEY_LIST_URL => '{"keys":[]}'));
+        try {
+            $factory->getCallbackValidator();
+            $this->fail('Expected an empty key list to be refused');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+        }
+        $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);
+    }
+
+    public function testEachValidatorLoadsTheCurrentKeyListForItsEnvironment() {
+        list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
+        $sandbox = 'https://sandbox.paysera.com/download/callback-signing-keys.json';
         $factory = $this->createFactory(array(
-            self::KEY_LIST_URL => '{"keys":[]}',
-            self::PUBLIC_KEY_URL => $publicKey,
+            self::KEY_LIST_URL => $this->createKeyList('k1', $publicKey),
+            $sandbox => $this->createKeyList('sandbox', $publicKey),
         ));
-
-        $data = $factory->getCallbackValidator()->validateAndParseData($this->createSs2Callback($privateKey));
-
-        $this->assertSame('123', $data['projectid']);
-        $this->assertSame(array(self::KEY_LIST_URL, self::PUBLIC_KEY_URL), $factory->client->requestedUris);
+        $factory->getCallbackValidator()->validateAndParseData($this->createSs4Callback($privateKey, 'k1'));
+        $factory->client->answers[self::KEY_LIST_URL] = $this->createKeyList('k2', $publicKey);
+        $factory->getCallbackValidator()->validateAndParseData($this->createSs4Callback($privateKey, 'k2'));
+        $factory->useSandbox(true)->getCallbackValidator()->validateAndParseData(
+            $this->createSs4Callback($privateKey, 'sandbox')
+        );
+        $this->assertSame(array(self::KEY_LIST_URL, self::KEY_LIST_URL, $sandbox), $factory->client->requestedUris);
+        $this->assertNotSame($factory->getUrlBuilder(), $factory->useSandbox(false)->getUrlBuilder());
     }
 
     public function testUnreadableListIsRefusedWithoutFallingBackToThePublicKey() {
@@ -234,7 +249,7 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         $file = $this->createTemporaryFile('{"keys":[]}');
         $factory = $this->createFactory(array(), array('callbackSigningKeysFile' => $file));
 
-        $this->assertThrows('WebToPayException', function () use ($factory) {
+        $this->assertThrows('WebToPay_Exception_Configuration', function () use ($factory) {
             $factory->getCallbackValidator();
         });
         $this->assertSame(array(), $factory->client->requestedUris);
@@ -243,7 +258,7 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
     public function testConfiguredSavedKeyListThatIsMissingIsRefused() {
         $factory = $this->createFactory(array(), array('callbackSigningKeysFile' => sys_get_temp_dir() . '/missing-' . uniqid() . '.json'));
 
-        $this->assertThrows('WebToPayException', function () use ($factory) {
+        $this->assertThrows('WebToPay_Exception_Configuration', function () use ($factory) {
             $factory->getCallbackValidator();
         });
         $this->assertSame(array(), $factory->client->requestedUris);

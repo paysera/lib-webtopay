@@ -71,6 +71,15 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
         );
     }
 
+    public function testValidRs384SignatureIsAccepted() {
+        list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
+
+        $this->assertTrue(
+            $this->createChecker(array(array('kid' => 'k1', 'alg' => 'RS384', 'public_key' => $publicKey)))
+                ->checkSign(self::createSignedCallback($privateKey, 'k1', OPENSSL_ALGO_SHA384))
+        );
+    }
+
     public function testValidRs512SignatureIsAccepted() {
         list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
 
@@ -112,14 +121,9 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
         $fixtures = self::loadEcFixtures();
         $otherAlgorithm = array('ES256' => 'ES384', 'ES384' => 'ES256');
         foreach ($fixtures['signatures'] as $fixture) {
-            $checker = $this->createChecker(array(
+            $this->assertInvalidKeyList(self::createKeyList(array(
                 array('kid' => 'e1', 'alg' => $otherAlgorithm[$fixture['alg']], 'public_key' => $fixture['public_key']),
-            ));
-            $callback = array('data' => $fixtures['data'], 'ss4' => $fixture['ss4'], 'ss4_kid' => 'e1');
-
-            $this->assertThrows('WebToPay_Exception_Callback', function () use ($checker, $callback) {
-                $checker->checkSign($callback);
-            });
+            )));
         }
     }
 
@@ -186,22 +190,24 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
     /**
      * @dataProvider refusedCallbackProvider
      *
-     * @param int $keyBits
-     * @param string $listedAlgorithm
+     * @param string $expectedMessage
      * @param array $removedFields
      * @param array $addedFields
      */
-    public function testRefusedCallbackThrows($keyBits, $listedAlgorithm, array $removedFields, array $addedFields) {
-        list($privateKey, $publicKey) = self::createRsaKeyPair($keyBits);
+    public function testRefusedCallbackThrows($expectedMessage, array $removedFields, array $addedFields) {
+        list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
         $callback = array_merge(
             array_diff_key(self::createSignedCallback($privateKey, 'k1'), array_flip($removedFields)),
             $addedFields
         );
-        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => $listedAlgorithm, 'public_key' => $publicKey)));
+        $checker = $this->createChecker(array(array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey)));
 
-        $this->assertThrows('WebToPay_Exception_Callback', function () use ($checker, $callback) {
+        try {
             $checker->checkSign($callback);
-        });
+            $this->fail('Expected a callback error');
+        } catch (WebToPay_Exception_Callback $exception) {
+            $this->assertSame($expectedMessage, $exception->getMessage());
+        }
     }
 
     /**
@@ -209,11 +215,17 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
      */
     public function refusedCallbackProvider() {
         return array(
-            'only a legacy signature' => array(3072, 'RS256', array('ss4'), array('ss2' => 'legacy')),
-            'no key id' => array(3072, 'RS256', array('ss4_kid'), array()),
-            'RSA key shorter than 3072 bits' => array(2048, 'RS256', array(), array()),
-            'RSA key under an EC algorithm' => array(3072, 'ES256', array(), array()),
-            'unknown algorithm' => array(3072, 'HS256', array(), array()),
+            'only a legacy signature' => array(
+                'Missing callback field: ss4. Read Callback signatures in the README '
+                . 'before changing Used documentation version to 4.0.',
+                array('ss4'),
+                array('ss2' => 'legacy'),
+            ),
+            'no key id' => array('Missing callback field: ss4_kid', array('ss4_kid'), array()),
+            'no data' => array('Missing callback field: data', array('data'), array()),
+            'empty data' => array('Invalid callback field: data', array(), array('data' => '')),
+            'array signature' => array('Invalid callback field: ss4', array(), array('ss4' => array())),
+            'empty signature' => array('Invalid callback field: ss4', array(), array('ss4' => '')),
         );
     }
 
@@ -228,16 +240,13 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
         );
     }
 
-    public function testEmptyKeyListGivesNoChecker() {
-        $this->assertNull(WebToPay_Sign_SS4SignChecker::createFromKeyList('{"keys":[]}', new WebToPay_Util()));
-    }
-
     public function testUnreadableKeyListIsRefused() {
-        foreach (array('<html>Not found</html>', '{}', '[]', '{"keys":"x"}', '{"keys":{}}', '{"keys":{"0":{}}}', '', null) as $keyList) {
-            $this->assertThrows('WebToPayException', function () use ($keyList) {
-                WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, new WebToPay_Util());
-            });
+        foreach (array('<html>Not found</html>', '{}', '[]', '{"keys":"x"}', '{"keys":{}}', '{"keys":[]}', '', null) as $keyList) {
+            $this->assertInvalidKeyList($keyList);
         }
+        list(, $publicKey) = self::createRsaKeyPair(3072);
+        $entry = array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey);
+        $this->assertInvalidKeyList(json_encode(array('keys' => (object) array($entry))));
     }
 
     public function testInvalidKeyEntriesAreRefused() {
@@ -250,26 +259,45 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
             array('k1'),
         );
         foreach ($invalidLists as $keys) {
-            $keyList = self::createKeyList($keys);
-            $this->assertThrows('WebToPayException', function () use ($keyList) {
-                WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, new WebToPay_Util());
-            });
+            $this->assertInvalidKeyList(self::createKeyList($keys));
         }
     }
 
-    public function testAKeyThatIsNotPemRefusesOnlyItsOwnKeyId() {
+    public function testInvalidEntriesDoNotDisableOtherKeys() {
         list($privateKey, $publicKey) = self::createRsaKeyPair(3072);
-        $checker = $this->createChecker(array(
-            array('kid' => 'k1', 'alg' => 'RS256', 'public_key' => $publicKey),
-            array('kid' => 'k2', 'alg' => 'RS256', 'public_key' => 'file:///etc/ssl/certs/ca-certificates.crt'),
-        ));
+        list(, $shortKey) = self::createRsaKeyPair(2048);
+        $valid = array('kid' => 'current', 'alg' => 'RS256', 'public_key' => $publicKey);
+        $other = array('kid' => 'other') + $valid;
+        $invalidEntries = array(
+            array($other, $other, $other),
+            array(array('kid' => 'other'), $other),
+            array($other, array('kid' => 'other')),
+            array(array('kid' => 'other', 'alg' => 'RS256')),
+            array(array('alg' => array()) + $other),
+            array(array('public_key' => 42) + $other),
+            array(array('public_key' => 'file:///etc/ssl/certs/ca-certificates.crt') + $other),
+            array(array('public_key' => '-----BEGIN PUBLIC KEY-----broken') + $other),
+            array(array('public_key' => $shortKey) + $other),
+            array(array('alg' => 'HS256') + $other),
+            array(array('alg' => 'ES256') + $other),
+        );
+        $currentCallback = self::createSignedCallback($privateKey, 'current');
+        $otherCallback = self::createSignedCallback($privateKey, 'other');
 
-        $this->assertTrue($checker->checkSign(self::createSignedCallback($privateKey, 'k1')));
-        try {
-            $checker->checkSign(self::createSignedCallback($privateKey, 'k2'));
-            $this->fail('A key that is not PEM must refuse its key id');
-        } catch (WebToPay_Exception_Callback $exception) {
-            $this->assertSame('Callback signing key is not a PEM public key', $exception->getMessage());
+        foreach ($invalidEntries as $entries) {
+            $this->assertInvalidKeyList(self::createKeyList($entries));
+            $entries[] = array('kid' => 'bad:id') + $valid;
+            $entries[] = null;
+            $entries[] = $valid;
+            $checker = $this->createChecker($entries);
+
+            $this->assertTrue($checker->checkSign($currentCallback));
+            try {
+                $checker->checkSign($otherCallback);
+                $this->fail('Expected a key list error');
+            } catch (WebToPayException $exception) {
+                $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            }
         }
     }
 
@@ -289,17 +317,12 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase {
         return WebToPay_Sign_SS4SignChecker::createFromKeyList(self::createKeyList($keys), new WebToPay_Util());
     }
 
-    /**
-     * @param string $exceptionClass
-     * @param Closure $action
-     */
-    private function assertThrows($exceptionClass, Closure $action) {
+    private function assertInvalidKeyList($json) {
         try {
-            $action();
-        } catch (Exception $exception) {
-            $this->assertInstanceOf($exceptionClass, $exception);
-            return;
+            WebToPay_Sign_SS4SignChecker::createFromKeyList($json, new WebToPay_Util());
+            $this->fail('Expected a key list error');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
         }
-        $this->fail('Expected ' . $exceptionClass);
     }
 }

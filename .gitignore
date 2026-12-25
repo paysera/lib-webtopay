@@ -1,4 +1,3 @@
 /vendor
 composer.lock
-callback-signing-keys*.json
 .phpunit.result.cache

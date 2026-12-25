@@ -36,7 +36,7 @@ class WebToPay_Sign_SS2SignChecker implements WebToPay_Sign_SignCheckerInterface
      * @throws WebToPay_Exception_Callback
      */
     public function checkSign(array $request) {
-        if (!isset($request['data']) || !isset($request['ss2'])) {
+        if (!isset($request['data'], $request['ss2']) || !is_string($request['data']) || !is_string($request['ss2'])) {
             throw new WebToPay_Exception_Callback('Not enough parameters in callback. Possible version mismatch');
         }
 

@@ -5,9 +5,14 @@
  */
 class WebToPay_WebClient {
 
-    const CONNECT_TIMEOUT = 10;
+    const CONNECT_TIMEOUT = 5;
 
-    const KEY_DOWNLOAD_TIMEOUT = 20;
+    const KEY_DOWNLOAD_TIMEOUT = 10;
+
+    const CURL_TIMEOUT = 28;
+    const CURL_PEER_VERIFICATION_FAILED = 51;
+    const CURL_CA_VERIFICATION_FAILED = 60;
+    const CURL_BAD_CA_FILE = 77;
 
     /**
      * @var string|null
@@ -21,55 +26,28 @@ class WebToPay_WebClient {
         $this->caFile = (string) $caFile !== '' ? (string) $caFile : null;
     }
 
-    /**
-     * Gets page contents by specified URI. Adds query data if provided to the URI
-     * Ignores status code of the response and header fields
-     *
-     * @param string $uri
-     * @param array  $queryData
-     *
-     * @return string
-     *
-     * @throws WebToPayException
-     */
     public function get($uri, array $queryData = array()) {
         if (count($queryData) > 0) {
             $uri .= strpos($uri, '?') === false ? '?' : '&';
             $uri .= http_build_query($queryData, '', '&');
         }
         $url = parse_url($uri);
-        if ('https' == $url['scheme']) {
-            $host = 'ssl://'.$url['host'];
-            $port = 443;
-        } else {
-            $host = $url['host'];
-            $port = 80;
-        }
-
-        $fp = fsockopen($host, $port, $errno, $errstr, 30);
+        $https = $url['scheme'] === 'https';
+        $host = ($https ? 'ssl://' : '') . $url['host'];
+        $port = isset($url['port']) ? $url['port'] : ($https ? 443 : 80);
+        $deadline = microtime(true) + static::KEY_DOWNLOAD_TIMEOUT;
+        $fp = @fsockopen($host, $port, $errno, $errstr, self::CONNECT_TIMEOUT);
         if (!$fp) {
-            throw new WebToPayException(sprintf('Cannot connect to %s', $uri), WebToPayException::E_INVALID);
+            $message = stripos($errstr, 'timed out') !== false ? 'HTTP request timed out' : 'Cannot connect to ' . $url['host'];
+            throw new WebToPayException($message, WebToPayException::E_SERVICE);
         }
 
-        if(isset($url['query'])) {
-            $data = $url['path'].'?'.$url['query'];
-        } else {
-            $data = $url['path'];
+        $parts = explode("\r\n\r\n", $this->requestFromStream($fp, $url, $deadline), 2);
+        if (count($parts) !== 2) {
+            throw new WebToPayException('Invalid HTTP response', WebToPayException::E_SERVICE);
         }
 
-        $out = "GET " . $data . " HTTP/1.0\r\n";
-        $out .= "Host: ".$url['host']."\r\n";
-        $out .= "Connection: Close\r\n\r\n";
-
-        $content = '';
-
-        fwrite($fp, $out);
-        while (!feof($fp)) $content .= fgets($fp, 8192);
-        fclose($fp);
-
-        list($header, $content) = explode("\r\n\r\n", $content, 2);
-
-        return trim($content);
+        return trim($parts[1]);
     }
 
     /**
@@ -83,7 +61,7 @@ class WebToPay_WebClient {
     public function getKeyMaterial($uri) {
         $url = parse_url($uri);
         if (!is_array($url) || !isset($url['scheme'], $url['host']) || strtolower($url['scheme']) !== 'https') {
-            throw new WebToPay_Exception_Configuration('Callback signing keys are fetched only over https: ' . $uri);
+            throw new WebToPay_Exception_Configuration('Callback signing keys are fetched only over https');
         }
 
         if ($this->usesCurl()) {
@@ -91,16 +69,60 @@ class WebToPay_WebClient {
         }
 
         $port = isset($url['port']) ? $url['port'] : 443;
-        $path = (isset($url['path']) ? $url['path'] : '/') . (isset($url['query']) ? '?' . $url['query'] : '');
-
-        $deadline = time() + self::KEY_DOWNLOAD_TIMEOUT;
+        $deadline = microtime(true) + static::KEY_DOWNLOAD_TIMEOUT;
         $fp = $this->connectVerified($url['host'], $port, $deadline);
-        stream_set_timeout($fp, max(1, $deadline - time()));
-        fwrite($fp, "GET " . $path . " HTTP/1.0\r\nHost: " . $url['host'] . "\r\nConnection: Close\r\n\r\n");
-        $response = stream_get_contents($fp);
+
+        return $this->parseKeyMaterialResponse($this->requestFromStream($fp, $url, $deadline), $uri);
+    }
+
+    private function requestFromStream($fp, array $url, $deadline) {
+        $path = (isset($url['path']) ? $url['path'] : '/') . (isset($url['query']) ? '?' . $url['query'] : '');
+        $host = $url['host'] . (isset($url['port']) ? ':' . $url['port'] : '');
+        $request = "GET " . $path . " HTTP/1.0\r\nHost: " . $host . "\r\nConnection: Close\r\n\r\n";
+        $response = '';
+        try {
+            $this->setRemainingStreamTimeout($fp, $deadline);
+            if (@fwrite($fp, $request) !== strlen($request)) {
+                $this->checkStreamDeadline($fp, $deadline);
+                throw new WebToPayException('Cannot send HTTP request', WebToPayException::E_SERVICE);
+            }
+            do {
+                $this->setRemainingStreamTimeout($fp, $deadline);
+                $chunk = @fread($fp, 8192);
+                $this->checkStreamDeadline($fp, $deadline);
+                if ($chunk === false || ($chunk === '' && !feof($fp))) {
+                    throw new WebToPayException('Cannot read HTTP response', WebToPayException::E_SERVICE);
+                }
+                $response .= $chunk;
+            } while (!feof($fp));
+        } catch (Exception $exception) {
+            fclose($fp);
+            throw $exception;
+        }
         fclose($fp);
 
-        return $this->parseKeyMaterialResponse($response, $uri);
+        return $response;
+    }
+
+    private function setRemainingStreamTimeout($fp, $deadline) {
+        $remaining = (int) ceil($this->remainingTime($deadline) * 1000000);
+        stream_set_timeout($fp, (int) ($remaining / 1000000), $remaining % 1000000);
+    }
+
+    private function checkStreamDeadline($fp, $deadline) {
+        $metadata = stream_get_meta_data($fp);
+        if ($metadata['timed_out'] || microtime(true) >= $deadline) {
+            throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
+        }
+    }
+
+    private function remainingTime($deadline) {
+        $remaining = $deadline - microtime(true);
+        if ($remaining <= 0) {
+            throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
+        }
+
+        return $remaining;
     }
 
     /**
@@ -113,11 +135,23 @@ class WebToPay_WebClient {
      */
     public function parseKeyMaterialResponse($response, $uri) {
         $parts = explode("\r\n\r\n", (string) $response, 2);
-        if (count($parts) !== 2 || !preg_match('#^HTTP/1\.[01] 200\b#', $parts[0])) {
-            throw new WebToPayException(sprintf('Unexpected answer from %s', $uri), WebToPayException::E_INVALID);
+        if (count($parts) !== 2 || !preg_match('#^HTTP/1\.[01] (\d{3})(?:[ \r\n]|$)#', $parts[0], $matches)) {
+            throw new WebToPayException('Invalid HTTP response from the signing key service', WebToPayException::E_SERVICE);
+        }
+        $this->checkKeyServiceStatus((int) $matches[1]);
+        if (preg_match('/^Content-Length:\s*(\d+)\s*$/im', $parts[0], $length)
+            && (int) $length[1] !== strlen($parts[1])
+        ) {
+            throw new WebToPayException('Incomplete response from the signing key service', WebToPayException::E_SERVICE);
         }
 
         return trim($parts[1]);
+    }
+
+    private function checkKeyServiceStatus($status) {
+        if ($status !== 200) {
+            throw new WebToPayException('Signing key service returned HTTP ' . $status, WebToPayException::E_SERVICE);
+        }
     }
 
     /**
@@ -160,7 +194,7 @@ class WebToPay_WebClient {
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_CONNECTTIMEOUT => self::CONNECT_TIMEOUT,
-            CURLOPT_TIMEOUT => self::KEY_DOWNLOAD_TIMEOUT,
+            CURLOPT_TIMEOUT => static::KEY_DOWNLOAD_TIMEOUT,
         );
     }
 
@@ -179,16 +213,18 @@ class WebToPay_WebClient {
      * @throws WebToPayException
      */
     protected function getKeyMaterialWithCurl($uri) {
-        $deadline = time() + self::KEY_DOWNLOAD_TIMEOUT;
+        $deadline = microtime(true) + static::KEY_DOWNLOAD_TIMEOUT;
+        $certificateErrors = array(self::CURL_PEER_VERIFICATION_FAILED, self::CURL_CA_VERIFICATION_FAILED, self::CURL_BAD_CA_FILE);
         $errors = array();
         foreach ($this->getCaFileCandidates(true) as $caFile) {
-            if ($deadline - time() <= 0) {
-                $errors[] = $this->describeCaFile($caFile) . ': not tried, the download time ran out';
-                break;
-            }
+            $remaining = $this->remainingTime($deadline);
             $curl = curl_init();
             curl_setopt_array($curl, $this->getCurlOptions($uri));
-            curl_setopt($curl, CURLOPT_TIMEOUT, $deadline - time());
+            if (defined('CURLOPT_TIMEOUT_MS')) {
+                curl_setopt($curl, CURLOPT_TIMEOUT_MS, (int) ceil($remaining * 1000));
+            } else {
+                curl_setopt($curl, CURLOPT_TIMEOUT, (int) ceil($remaining));
+            }
             if ($caFile !== null) {
                 curl_setopt($curl, CURLOPT_CAINFO, $caFile);
             }
@@ -197,30 +233,28 @@ class WebToPay_WebClient {
             $error = curl_error($curl);
             $errorNumber = curl_errno($curl);
             curl_close($curl);
+            if ($errorNumber === self::CURL_TIMEOUT || microtime(true) >= $deadline) {
+                throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
+            }
             if ($body === false) {
                 $errors[] = $this->describeCaFile($caFile) . ': ' . $error;
-                if (in_array($errorNumber, $this->getCurlNetworkErrors(), true)) {
+                if (!in_array($errorNumber, $certificateErrors, true)) {
                     break;
                 }
                 continue;
             }
-            if ($status !== 200) {
-                throw new WebToPayException(sprintf('Unexpected answer from %s', $uri), WebToPayException::E_INVALID);
-            }
+            $this->checkKeyServiceStatus($status);
 
             return trim($body);
         }
 
-        throw new WebToPayException(
-            sprintf('Cannot connect to %s with a verified certificate: %s', $uri, implode('; ', $errors)),
-            WebToPayException::E_INVALID
-        );
+        throw $this->connectionFailure($errors);
     }
 
     /**
      * @param string $host
      * @param integer $port
-     * @param integer $deadline
+     * @param float $deadline
      *
      * @return resource
      *
@@ -229,10 +263,7 @@ class WebToPay_WebClient {
     protected function connectVerified($host, $port, $deadline) {
         $errors = array();
         foreach ($this->getCaFileCandidates(PHP_VERSION_ID >= 50600) as $caFile) {
-            if ($deadline - time() <= 0) {
-                $errors[] = $this->describeCaFile($caFile) . ': not tried, the download time ran out';
-                break;
-            }
+            $remaining = $this->remainingTime($deadline);
             $warning = '';
             set_error_handler(function ($severity, $message) use (&$warning) {
                 if ($warning === '') {
@@ -246,7 +277,7 @@ class WebToPay_WebClient {
                     'ssl://' . $host . ':' . $port,
                     $errno,
                     $errstr,
-                    min(self::CONNECT_TIMEOUT, $deadline - time()),
+                    min(self::CONNECT_TIMEOUT, $remaining),
                     STREAM_CLIENT_CONNECT,
                     stream_context_create(array('ssl' => $this->getSslOptions($host, $caFile)))
                 );
@@ -263,25 +294,27 @@ class WebToPay_WebClient {
             }
             $error = $warning !== '' ? $warning : ($errstr !== '' ? $errstr : 'connection failed');
             $errors[] = $this->describeCaFile($caFile) . ': ' . $error;
-            if ($errno !== 0 || stripos($error . ' ' . $errstr, 'getaddrinfo') !== false) {
+            if (stripos($error . ' ' . $errstr, 'timed out') !== false || microtime(true) >= $deadline) {
+                throw new WebToPayException('HTTP request timed out', WebToPayException::E_SERVICE);
+            }
+            if ($errno !== 0 || !preg_match('/certificate|cafile|CA file|verify locations|verify failed|peer CN/i', $error)) {
                 break;
             }
         }
+
+        throw $this->connectionFailure($errors);
+    }
+
+    private function connectionFailure(array $errors) {
         if ($errors === array()) {
             $errors[] = 'no CA bundle is configured or readable; set the caFile option';
         }
 
-        throw new WebToPayException(
-            sprintf('Cannot connect to %s with a verified certificate: %s', $host, implode('; ', $errors)),
-            WebToPayException::E_INVALID
+        return new WebToPayException(
+            'Cannot establish a verified connection to the signing key service',
+            WebToPayException::E_SERVICE,
+            new Exception(implode('; ', $errors))
         );
-    }
-
-    /**
-     * @return array
-     */
-    protected function getCurlNetworkErrors() {
-        return array(6, 7, 28);
     }
 
     /**

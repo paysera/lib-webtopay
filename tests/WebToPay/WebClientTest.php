@@ -87,8 +87,22 @@ class WebToPay_WebClientTest extends TestCase {
                 $client->parseKeyMaterialResponse($answer, 'u');
                 $this->fail('Expected a refusal of ' . var_export($answer, true));
             } catch (WebToPayException $exception) {
-                $this->assertSame(WebToPayException::E_INVALID, $exception->getCode());
+                $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+                if (preg_match('#^HTTP/1\.1 (\d{3}) #', (string) $answer, $matches)) {
+                    $this->assertNotFalse(strpos($exception->getMessage(), 'HTTP ' . $matches[1]));
+                }
             }
+        }
+    }
+
+    public function testACompleteLookingListFromAShortResponseIsRefused() {
+        $client = new WebToPay_WebClient();
+        try {
+            $client->parseKeyMaterialResponse("HTTP/1.1 200 OK\r\nContent-Length: 42\r\n\r\n{\"keys\":[]}", 'u');
+            $this->fail('Expected a truncated response error');
+        } catch (WebToPayException $exception) {
+            $this->assertSame(WebToPayException::E_SERVICE, $exception->getCode());
+            $this->assertNotFalse(strpos($exception->getMessage(), 'Incomplete response'));
         }
     }
 }

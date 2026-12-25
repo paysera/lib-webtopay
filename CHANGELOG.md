@@ -1,23 +1,23 @@
 Version history
 ===============
-Version 1.10.0  - 2026-12-02
+Version 1.10.0 – unreleased
 
-    * checks the ss4 callback signature once Paysera publishes a key in the callback signing key list
-    * payment requests carry version 4.0.0, so Paysera adds ss4 to their callbacks
-    * callbacks of these requests also carry ss3, request_amount, request_currency, pay_amount and pay_currency, and a refund sends a callback with status 5; check status before you mark an order as paid
-    * set Used documentation version to 4.0 in the Paysera project settings before you deploy: with it, Paysera adds ss4 to every signed callback of the project; without it, callbacks of older payments and refunds can come without ss4 and are refused
-    * every callback check reads the key list first, an encrypted callback included; a list that cannot be read refuses the callback
-    * a saved callback signing key list can replace the download
-    * keys are fetched only over https, with the server certificate and host name verified; curl below PHP 5.6
-    * a `caFile` factory option names the CA bundle
-    * a key download waits at most 10 seconds for a connection and 20 seconds in total; a connection that fails before TLS is not tried again with the other CA bundles
-    * a key list entry whose public_key is not a PEM public key refuses only the callbacks signed with its kid, as in 4.0.0
-    * key downloads use WebClient::getKeyMaterial(); an override of WebClient::get() no longer applies to them
-    * an encrypted callback is refused when no project password is configured
-    * decrypting an encrypted callback needs PHP 7.1 or later; on older PHP versions it is refused
-    * the OpenSSL and JSON extensions are required to check callbacks
-    * WebToPay::VERSION is the protocol version sent in requests, now 4.0.0
-    * runs on PHP 5.4.8
+**Breaking changes – read before you update**
+
+- Composer ranges such as `^1.6` and `^1.8` can install 1.10.0. PHP 5.4.8 or later, OpenSSL, and JSON are required. A signed callback now needs a valid `ss4` and `ss4_kid`. Encrypted callbacks rely on the project password alone. Keep it secret. Decryption requires PHP 7.1 or later.
+- Prepare every integration on the project for ss4 before the first live 4.0 request or setting change. A signed live request can mark the project automatically. Save *Used documentation version* as 4.0, then activate all prepared handlers immediately. Check delivery and repeat refused callbacks in *Received payments*. See [Callback signatures](README.md#callback-signatures).
+- Legacy signatures can stop before the planned 30 June 2027 cutoff. While enabled, signed requests from 1.6 get ss1 and ss2 on callbacks, plus ss3 from 1.9. Keep an ss4 handler if you roll back the shop. Lowering the setting alone cannot guarantee legacy delivery.
+- Requests now use protocol 4.0.0. Callbacks include request_amount, request_currency, pay_amount, and pay_currency. Process refunds (status 5) separately with `validateAndParseData()`. Only status 1 confirms payment. `checkResponse()` rejects refunds.\n- The demo records refund notifications. Error responses and logs omit callback payloads and local paths. Saved public key lists are no longer ignored by Git.\n- Each `getCallbackValidator()` reads the list again. Switching environments resets dependent services. Set `callbackSigningKeys` for custom routes. The legacy `publicKey` route is no longer used for callbacks.
+- Only HTTPS and HTTP 200 are accepted by `getKeyMaterial()`. Overrides of `get()` do not affect key downloads. The client uses a 5-second connection timeout and a 10-second request budget. Use `caFile` for a custom CA bundle or `callbackSigningKeysFile` for a saved list.
+- A failed download or a remote list without usable keys raises `WebToPayException::E_SERVICE`. An empty list never enables legacy signatures. Invalid or duplicate entries do not prevent verification with another valid key.
+
+### Release order for maintainers
+
+1. Confirm that 3.1.8 is available. Notify affected projects about the setting, shared projects, and status 5 refunds before tagging.
+2. For the first key, enable signing on every sender before publishing. Verify both production and sandbox return HTTP 200 with a usable list. Verify a real signed test callback against each environment's list and enable alerts on both URLs before merging or tagging.
+3. Check that `WebToPay.php` matches `src` with `php check-bundle.php`. Date this entry at release, tag 1.10.0 and verify the version on Packagist. Refresh the OpenCart 2.3 copy from the final release and verify it byte for byte before releasing the plugin.
+4. Keep signing and both lists available during rollback. Restore the last working signer and matching public keys if needed. Emptying a list or restoring only legacy signatures breaks these clients. For later rotations, publish the next key before using it and retain the previous key during the transition.
+5. Verify migration before retiring legacy signatures. After retirement 3.x and 1.8.1 cannot validate signed callbacks.
 
 Version 1.8.1     - 2023-05-09
 
