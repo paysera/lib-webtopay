@@ -12,6 +12,31 @@ file_put_contents($dir . '/callback-signing-keys.json', json_encode(array('keys'
 $options = array('projectid' => 123, 'sign_password' => 'private', 'log' => $dir . '/events.log');
 $payment = array('type' => 'macro', 'orderid' => 7, 'requestid' => 8);
 $util = new WebToPay_Util();
+$encrypted = array('data' => 'AAAA');
+$modes = array(true);
+if (PHP_VERSION_ID >= 70100) {
+    $iv = openssl_random_pseudo_bytes(12);
+    $text = openssl_encrypt('projectid=123&status=1', 'aes-256-gcm', 'private', OPENSSL_RAW_DATA, $iv, $tag);
+    $encrypted = array('data' => $util->encodeSafeUrlBase64($iv . $text . $tag));
+    $modes = array(false, true);
+}
+foreach ($modes as $signedOnly) {
+    $userData = array('projectid' => 123, 'sign_password' => 'private') + ($signedOnly ? array('signed_only' => true) : array());
+    try {
+        $result = $signedOnly
+            ? WebToPay::validateAndParseData($encrypted, 123, 'private', true)
+            : WebToPay::validateAndParseData($encrypted, 123, 'private');
+        echo $result['status'], "\n";
+    } catch (WebToPayException $exception) {
+        echo $exception->getCode(), "\n";
+    }
+    try {
+        $result = WebToPay::checkResponse($encrypted, $userData);
+        echo $result['status'], "\n";
+    } catch (WebToPayException $exception) {
+        echo $exception->getCode(), "\n";
+    }
+}
 foreach (array(
     $payment + array('status' => 1),
     $payment + array('status' => 5, 'refund_amount' => '0.25', 'refund_currency' => 'EUR'),

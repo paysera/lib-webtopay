@@ -17,6 +17,10 @@ Version 1.10.0 – unreleased
 - Encrypted callbacks accept `null` or empty strings for absent signature fields. Failed decryption raises `WebToPay_Exception_Callback` with code `E_DECRYPTION`.
 - A failed download or a remote list without usable keys raises `WebToPayException::E_SERVICE`. An empty list never enables legacy signatures. Invalid or duplicate entries do not prevent verification with another valid key.
 
+**New option**
+
+- Accept only callbacks signed by Paysera: pass `true` as the fourth argument of `WebToPay::validateAndParseData()`, set `'signedOnly' => true` in the `WebToPay_Factory` configuration, or add `'signed_only' => true` to the second argument of `WebToPay::checkResponse()`. It is off by default. Turn off *Send data encrypted* in the Paysera project settings before you use it.
+
 ### Release order for maintainers
 
 1. Before merging or tagging, verify that ordinary merchants can select and save documentation version 4.0 in production. Notify affected projects about the setting, shared projects, and status 5 refunds. Confirm that affected 1.x users received the separate warning about automatic Composer upgrades. Version 3.1.8 is already available for 3.x users. It requires HTTPS for legacy public key downloads and cannot verify ss4.

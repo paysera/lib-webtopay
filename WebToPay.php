@@ -187,7 +187,7 @@ class WebToPay {
         $context = 'CALLBACK';
 
         try {
-            $data = self::validateAndParseData($query, $projectId, $password);
+            $data = self::validateAndParseData($query, $projectId, $password, !empty($userData['signed_only']));
             if ($logFile) {
                 $context .= self::formatLogIdentifiers($data, $data['type']);
             }
@@ -214,6 +214,7 @@ class WebToPay {
      * @param array   $query
      * @param integer $projectId
      * @param string  $password
+     * @param boolean $signedOnly
      *
      * @return array{type:'macro',status:WebToPay::STATUS_PAYMENT_CONFIRMED,...}
      *     |array{type:'macro',status:WebToPay::STATUS_REFUND,refund_amount:string,refund_currency:string,refund_timestamp:string,...}
@@ -221,8 +222,10 @@ class WebToPay {
      *
      * @throws WebToPayException
      */
-    public static function validateAndParseData(array $query, $projectId, $password) {
-        $factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
+    public static function validateAndParseData(array $query, $projectId, $password, $signedOnly = false) {
+        $factory = new WebToPay_Factory(
+            array('projectId' => $projectId, 'password' => $password, 'signedOnly' => $signedOnly)
+        );
         return $factory->validateAndParseData($query);
     }
 
@@ -750,7 +753,8 @@ class WebToPay_Factory {
             $this->configuration['projectId'],
             $this->getSigner(),
             $this->getUtil(),
-            isset($this->configuration['password']) ? $this->configuration['password'] : null
+            isset($this->configuration['password']) ? $this->configuration['password'] : null,
+            !empty($this->configuration['signedOnly'])
         );
     }
 
@@ -1502,23 +1506,31 @@ class WebToPay_CallbackValidator {
     protected $password;
 
     /**
+     * @var boolean
+     */
+    protected $signedOnly;
+
+    /**
      * Constructs object
      *
      * @param integer $projectId
      * @param WebToPay_Sign_SignCheckerInterface $signer
      * @param WebToPay_Util $util
      * @param string|null $password
+     * @param boolean $signedOnly
      */
     public function __construct(
         $projectId,
         WebToPay_Sign_SignCheckerInterface $signer,
         WebToPay_Util $util,
-        $password = null
+        $password = null,
+        $signedOnly = false
     ) {
         $this->signer = $signer;
         $this->util = $util;
         $this->projectId = $projectId;
         $this->password = $password;
+        $this->signedOnly = $signedOnly;
     }
 
     public static function preflight(array $query) {
@@ -1568,6 +1580,14 @@ class WebToPay_CallbackValidator {
 
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
+            if ($this->signedOnly) {
+                throw new WebToPay_Exception_Callback(
+                    'Only callbacks signed by Paysera are accepted. Forward ss4 and ss4_kid, or turn off "Send data encrypted" '
+                    . 'in the Paysera project settings',
+                    WebToPayException::E_MISSING_SIGNATURE
+                );
+            }
+
             if (null === $this->password || '' === (string) $this->password) {
                 throw new WebToPay_Exception_Configuration(
                     'No signature fields received. Encrypted callbacks require a project password.'

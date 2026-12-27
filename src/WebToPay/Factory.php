@@ -119,7 +119,8 @@ class WebToPay_Factory {
             $this->configuration['projectId'],
             $this->getSigner(),
             $this->getUtil(),
-            isset($this->configuration['password']) ? $this->configuration['password'] : null
+            isset($this->configuration['password']) ? $this->configuration['password'] : null,
+            !empty($this->configuration['signedOnly'])
         );
     }
 

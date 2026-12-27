@@ -214,6 +214,23 @@ class WebToPay_FactoryCallbackSigningKeysTest extends TestCase {
         $this->assertSame(array(self::KEY_LIST_URL), $factory->client->requestedUris);
     }
 
+    public function testSignedOnlyRefusesAnEncryptedCallback() {
+        list($privateKey, $publicKey) = $this->createRsaKeyPair(3072);
+        $factory = $this->createFactory(
+            array(self::KEY_LIST_URL => $this->createKeyList('k1', $publicKey)),
+            array('signedOnly' => true)
+        );
+        $signed = $factory->validateAndParseData($this->createSs4Callback($privateKey, 'k1'));
+        $this->assertSame('123', $signed['projectid']);
+
+        try {
+            $factory->validateAndParseData(array('data' => $this->createEncryptedCallbackData('secret')));
+            $this->fail('An encrypted callback was accepted');
+        } catch (WebToPay_Exception_Callback $exception) {
+            $this->assertSame(WebToPayException::E_MISSING_SIGNATURE, $exception->getCode());
+        }
+    }
+
     public function testEncryptedCallbackWithWrongPasswordRaisesDecryptionError() {
         if (PHP_VERSION_ID < 70100) {
             $this->markTestSkipped('GCM requires PHP 7.1 or later');

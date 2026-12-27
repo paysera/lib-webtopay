@@ -64,6 +64,8 @@ Callback signatures
 
 For a signed callback the library checks only `ss4` against the key identified by `ss4_kid`. It refuses a signed callback without a valid `ss4`. Encrypted callbacks carry no signature fields and depend on the project password alone. Keep it secret. Paysera encrypts callbacks only if the project uses encryption. Decryption requires PHP 7.1 or later. Older PHP versions refuse encrypted callbacks.
 
+To accept only callbacks signed by Paysera, first turn off *Send data encrypted* in the Paysera project settings. Then pass `true` as the fourth argument of `WebToPay::validateAndParseData()`, set `'signedOnly' => true` in the `WebToPay_Factory` configuration, or add `'signed_only' => true` to the second argument of `WebToPay::checkResponse()`.
+
 For encrypted callbacks, omit the signature fields. The library treats `null` and `''` as absent. Any nonempty value in `ss1`, `ss2`, `ss3`, `ss4`, or `ss4_kid` requires signature verification. A signed callback still needs both `ss4` and `ss4_kid`.
 
 ### Payment and refund status
