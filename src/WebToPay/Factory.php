@@ -98,7 +98,8 @@ class WebToPay_Factory
             $this->configuration->getProjectId(),
             $this->getSigner(),
             $this->getUtil(),
-            $this->configuration->getPassword()
+            $this->configuration->getPassword(),
+            $this->configuration->isSignedOnly()
         );
     }
 

@@ -4,6 +4,7 @@ Version 4.0.0 - unreleased
 
 **Breaking changes – read before you update**
 
+- If your Paysera project has *Send data encrypted* turned on, turn it off before you update. By default the library accepts only callbacks signed by Paysera, and the OpenSSL extension is required. To keep accepting encrypted callbacks, pass `false` as the fourth argument of `WebToPay::validateAndParseData()` or set `'signedOnly' => false` in the `WebToPay_Factory` configuration.
 - PHP 7.4 or later, OpenSSL, and JSON are required. A signed callback now needs a valid `ss4` and `ss4_kid`. Encrypted callbacks rely on the project password alone. Keep it secret.
 - Prepare every integration on the project for ss4 before the first live 4.0 request or setting change. A signed live request can mark the project automatically. Test a new order with `test=1` on production. A repeat request omits `test` and can mark the project. Restore the previous *Allow test payments* setting after testing. Save *Used documentation version* as 4.0, then activate all prepared handlers immediately. Check for full or partial refunds before repeating a payment confirmation in *Received payments*. A late status 1 alone is insufficient for fulfilment. Reconcile missed SMS messages separately against Paysera records. See [Callback signatures](README.md#callback-signatures).
 - Legacy signatures can stop before the planned 30 June 2027 cutoff. While enabled, signed requests from 1.6 get ss1 and ss2 on callbacks, plus ss3 from 1.9. Keep an ss4 handler if you roll back the shop. Lowering the setting alone cannot guarantee legacy delivery.
@@ -16,7 +17,7 @@ Version 4.0.0 - unreleased
 - Encrypted callbacks accept `null` or empty strings for absent signature fields. Failed decryption raises `WebToPay_Exception_Callback` with code `E_DECRYPTION`.
 - Repeat requests preserve string order IDs, including leading zeros. Subclasses overriding `buildRepeatRequest()` or `buildRepeatRequestUrlFromOrderId()` need to accept both strings and integers. `WebToPay::smsAnswer()` also accepts an integer written as a decimal string, such as `'123'`. Invalid ID types raise `WebToPay_Exception_Validation`.
 - The client stops reading once the complete `Content-Length` arrives. Connection errors include TLS diagnostics. SMS logs now show the ID, error code, and failure category. They omit message text and server responses.
-- Directly constructed validators require a nonempty project password to decrypt callbacks. PHP 8.2 and later hide payment request arrays in exception traces from the static request methods.
+- Directly constructed validators require a nonempty project password and `false` as the fifth argument to decrypt callbacks. PHP 8.2 and later hide payment request arrays in exception traces from the static request methods.
 - A failed download or a remote list without usable keys raises `WebToPayException::E_SERVICE`. An empty list never enables legacy signatures. Invalid or duplicate entries do not prevent verification with another valid key.
 
 ### Release order for maintainers
