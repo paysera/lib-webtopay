@@ -49,6 +49,17 @@ use WebToPay;
 Pay attention that the ^3.0 version has the same interface as the ^2.0 but newest one is brought up to 
 PHP 7.4 standards  and code style like `strict_types`, type hints etc
 
+Accept only callbacks signed by Paysera
+=======================================
+
+First turn off *Send data encrypted* in the Paysera project settings. The OpenSSL extension is required.
+
+```php
+$data = WebToPay::validateAndParseData($_GET, $projectId, $password, true);
+```
+
+With `WebToPay_Factory` set `'signedOnly' => true` in the configuration.
+
 Testing
 =======
 

@@ -205,6 +205,7 @@ class WebToPay
      * @param array<string, string> $query usually $_GET
      * @param int|null $projectId
      * @param string|null $password
+     * @param bool $signedOnly
      *
      * @return array<string, string>
      *
@@ -212,12 +213,17 @@ class WebToPay
      * @throws WebToPay_Exception_Callback
      * @throws WebToPay_Exception_Configuration
      */
-    public static function validateAndParseData(array $query, ?int $projectId, ?string $password): array
-    {
+    public static function validateAndParseData(
+        array $query,
+        ?int $projectId,
+        ?string $password,
+        bool $signedOnly = false
+    ): array {
         $factory = new WebToPay_Factory(
             [
                 WebToPay_Config::PARAM_PROJECT_ID => $projectId,
                 WebToPay_Config::PARAM_PASSWORD => $password,
+                WebToPay_Config::PARAM_SIGNED_ONLY => $signedOnly,
             ]
         );
         $validator = $factory->getCallbackValidator();

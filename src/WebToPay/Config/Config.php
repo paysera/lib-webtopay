@@ -25,6 +25,8 @@ class WebToPay_Config
 
     public const PARAM_ROUTES = 'routes';
 
+    public const PARAM_SIGNED_ONLY = 'signedOnly';
+
     protected const ENV_VAR_PAY_URL = 'PAY_URL';
 
     protected const ENV_VAR_PAYSERA_PAY_URL = 'PAYSERA_PAY_URL';
@@ -72,6 +74,8 @@ class WebToPay_Config
 
     protected ?string $password = null;
 
+    protected bool $signedOnly = false;
+
     /**
      * Server URL where all requests should go.
      */
@@ -111,6 +115,11 @@ class WebToPay_Config
         return $this->password;
     }
 
+    public function isSignedOnly(): bool
+    {
+        return $this->signedOnly;
+    }
+
     public function getPayUrl(): string
     {
         return $this->payUrl;
@@ -142,6 +151,8 @@ class WebToPay_Config
         foreach (self::PARAMS_TO_ENV_VARS_MAP as $targetProperty => $envName) {
             $this->initProperty($targetProperty, $envName);
         }
+
+        $this->signedOnly = (bool) ($this->customParams[self::PARAM_SIGNED_ONLY] ?? $this->signedOnly);
 
         $this->initRoutes();
     }

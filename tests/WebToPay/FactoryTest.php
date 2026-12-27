@@ -142,4 +142,58 @@ class WebToPay_FactoryTest extends TestCase
 
         $this->factoryWithoutProjectIdInConfiguration->getPaymentMethodListProvider();
     }
+
+    public function testSignedOnlyRefusesAnEncryptedCallback(): void
+    {
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionMessage('Only callbacks signed by Paysera are accepted');
+
+        $this->createFactoryWithoutKeyDownload(['signedOnly' => true])
+            ->getCallbackValidator()
+            ->validateAndParseData(['data' => $this->encryptCallbackData('projectid=123&status=1')]);
+    }
+
+    public function testEncryptedCallbackIsAcceptedWhenSignedOnlyIsOff(): void
+    {
+        $data = $this->createFactoryWithoutKeyDownload([])
+            ->getCallbackValidator()
+            ->validateAndParseData(['data' => $this->encryptCallbackData('projectid=123&status=1')]);
+
+        $this->assertSame(['projectid' => '123', 'status' => '1', 'type' => 'macro'], $data);
+    }
+
+    /**
+     * @param array<string, mixed> $configuration
+     */
+    private function createFactoryWithoutKeyDownload(array $configuration): WebToPay_Factory
+    {
+        $signer = $this->createMock(WebToPay_Sign_SignCheckerInterface::class);
+        $signer->expects($this->never())->method('checkSign');
+
+        return new class (['projectId' => 123, 'password' => 'abc'] + $configuration, $signer) extends WebToPay_Factory {
+            private WebToPay_Sign_SignCheckerInterface $testSigner;
+
+            /**
+             * @param array<string, mixed> $configuration
+             */
+            public function __construct(array $configuration, WebToPay_Sign_SignCheckerInterface $signer)
+            {
+                parent::__construct($configuration);
+                $this->testSigner = $signer;
+            }
+
+            protected function getSigner(): WebToPay_Sign_SignCheckerInterface
+            {
+                return $this->testSigner;
+            }
+        };
+    }
+
+    private function encryptCallbackData(string $query): string
+    {
+        $iv = random_bytes(12);
+        $ciphertext = openssl_encrypt($query, WebToPay_Util::GCM_CIPHER, 'abc', OPENSSL_RAW_DATA, $iv, $tag);
+
+        return (new WebToPay_Util())->encodeSafeUrlBase64($iv . $ciphertext . $tag);
+    }
 }

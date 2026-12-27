@@ -15,6 +15,8 @@ class WebToPay_CallbackValidator
 
     protected ?string $password;
 
+    protected bool $signedOnly;
+
     /**
      * Constructs object
      *
@@ -22,17 +24,20 @@ class WebToPay_CallbackValidator
      * @param WebToPay_Sign_SignCheckerInterface $signer
      * @param WebToPay_Util $util
      * @param string|null $password
+     * @param bool $signedOnly
      */
     public function __construct(
         int $projectId,
         WebToPay_Sign_SignCheckerInterface $signer,
         WebToPay_Util $util,
-        ?string $password = null
+        ?string $password = null,
+        bool $signedOnly = false
     ) {
         $this->signer = $signer;
         $this->util = $util;
         $this->projectId = $projectId;
         $this->password = $password;
+        $this->signedOnly = $signedOnly;
     }
 
     /**
@@ -66,6 +71,13 @@ class WebToPay_CallbackValidator
 
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
+            if ($this->signedOnly) {
+                throw new WebToPay_Exception_Callback(
+                    'Only callbacks signed by Paysera are accepted. Forward ss2 and ss3, or turn off "Send data encrypted" '
+                    . 'in the Paysera project settings'
+                );
+            }
+
             if (null === $this->password) {
                 throw new WebToPay_Exception_Configuration('You have to provide project password');
             }

@@ -141,6 +141,37 @@ class StaticMethods_WebToPayCase extends AbstractTestCase
         WebToPay::validateAndParseData($request, 123, 'password');
     }
 
+    /**
+     * @dataProvider signedOnlyDataProvider
+     *
+     * @param array<int, bool> $signedOnlyArgument
+     */
+    public function testValidateAndParseDataPassesSignedOnlyToTheFactory(array $signedOnlyArgument, bool $expected): void
+    {
+        $this->factoryMock->shouldReceive('__construct')
+            ->once()
+            ->with(['projectId' => 123, 'password' => 'password', 'signedOnly' => $expected]);
+        $this->factoryMock->shouldReceive('getCallbackValidator')
+            ->andReturn($this->createMock(WebToPay_CallbackValidator::class));
+
+        $this->assertSame(
+            [],
+            WebToPay::validateAndParseData(['data' => 'encodedData'], 123, 'password', ...$signedOnlyArgument)
+        );
+    }
+
+    /**
+     * @return array<string, array<int, mixed>>
+     */
+    public function signedOnlyDataProvider(): array
+    {
+        return [
+            'default' => [[], false],
+            'on' => [[true], true],
+            'off' => [[false], false],
+        ];
+    }
+
     public function getDataForTestingGetPaymentMethodList(): iterable
     {
         yield 'amount is null' => [

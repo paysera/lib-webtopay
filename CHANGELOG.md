@@ -1,5 +1,8 @@
 Version history
 ===============
+Version 3.2.0 - unreleased
+    * Added an option to accept only callbacks signed by Paysera: pass `true` as the fourth argument of `WebToPay::validateAndParseData()` or set `'signedOnly' => true` in the `WebToPay_Factory` configuration. It is off by default. Turn off *Send data encrypted* in the Paysera project settings before you use it. The OpenSSL extension is required
+
 Version 3.1.8 - 2026-12-12
     * Security: download the callback public key only over https. A public key route with the http scheme, with no scheme (`//host/...`) or with no host is refused with WebToPay_Exception_Configuration before any connection is made
     * Security: accept the downloaded public key only from an HTTP 200 answer, and only when it is a PEM block that parses as a public key; otherwise WebToPayException is thrown

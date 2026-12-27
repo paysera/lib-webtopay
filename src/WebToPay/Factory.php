@@ -109,7 +109,8 @@ class WebToPay_Factory
                 $this->configuration->getProjectId(),
                 $this->getSigner(),
                 $this->getUtil(),
-                $this->configuration->getPassword()
+                $this->configuration->getPassword(),
+                $this->configuration->isSignedOnly()
             );
         }
 
@@ -213,6 +214,11 @@ class WebToPay_Factory
                 }
                 $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
             } else {
+                if ($this->configuration->isSignedOnly()) {
+                    throw new WebToPay_Exception_Configuration(
+                        'The OpenSSL extension is required to accept only callbacks signed by Paysera'
+                    );
+                }
                 if ($this->configuration->getPassword() === null) {
                     throw new WebToPay_Exception_Configuration(
                         'You have to provide project password if OpenSSL is unavailable'
