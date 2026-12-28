@@ -184,7 +184,13 @@ class WebToPay {
         $context = 'CALLBACK';
 
         try {
-            $data = self::validateAndParseData($query, $projectId, $password);
+            if (isset($userData['signedOnly']) || array_key_exists('signedOnly', (array) $userData)) {
+                throw new WebToPay_Exception_Configuration('checkResponse() expects the "signed_only" option, not "signedOnly"');
+            }
+            $signedOnly = isset($userData['signed_only']) || array_key_exists('signed_only', (array) $userData)
+                ? $userData['signed_only']
+                : false;
+            $data = self::validateAndParseData($query, $projectId, $password, $signedOnly);
             if ($logFile) {
                 $context .= self::formatLogIdentifiers($data, $data['type']);
             }
@@ -211,6 +217,7 @@ class WebToPay {
      * @param array   $query
      * @param integer $projectId
      * @param string  $password
+     * @param boolean $signedOnly
      *
      * @return array{type:'macro',status:WebToPay::STATUS_PAYMENT_CONFIRMED,...}
      *     |array{type:'macro',status:WebToPay::STATUS_REFUND,refund_amount:string,refund_currency:string,refund_timestamp:string,...}
@@ -218,8 +225,10 @@ class WebToPay {
      *
      * @throws WebToPayException
      */
-    public static function validateAndParseData(array $query, $projectId, $password) {
-        $factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
+    public static function validateAndParseData(array $query, $projectId, $password, $signedOnly = false) {
+        $factory = new WebToPay_Factory(
+            array('projectId' => $projectId, 'password' => $password, 'signedOnly' => $signedOnly)
+        );
         return $factory->validateAndParseData($query);
     }
 

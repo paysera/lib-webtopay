@@ -100,7 +100,11 @@ class WebToPay_Factory {
     }
 
     public function validateAndParseData(array $query) {
-        WebToPay_CallbackValidator::preflight($query);
+        $signedOnly = $this->isSignedOnly();
+        WebToPay_CallbackValidator::preflight($query, $signedOnly);
+        if ($signedOnly) {
+            unset($query['ss1']);
+        }
 
         return $this->getCallbackValidator()->validateAndParseData($query);
     }
@@ -119,8 +123,28 @@ class WebToPay_Factory {
             $this->configuration['projectId'],
             $this->getSigner(),
             $this->getUtil(),
-            isset($this->configuration['password']) ? $this->configuration['password'] : null
+            isset($this->configuration['password']) ? $this->configuration['password'] : null,
+            $this->isSignedOnly()
         );
+    }
+
+    /**
+     * @return boolean
+     *
+     * @throws WebToPay_Exception_Configuration
+     */
+    private function isSignedOnly() {
+        if (array_key_exists('signed_only', $this->configuration)) {
+            throw new WebToPay_Exception_Configuration('WebToPay_Factory expects the "signedOnly" option, not "signed_only"');
+        }
+        if (!array_key_exists('signedOnly', $this->configuration)) {
+            return false;
+        }
+        if (!is_bool($this->configuration['signedOnly'])) {
+            throw new WebToPay_Exception_Configuration('The option to accept only signed callbacks must be true or false');
+        }
+
+        return $this->configuration['signedOnly'];
     }
 
     /**

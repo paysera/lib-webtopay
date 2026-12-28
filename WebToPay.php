@@ -187,7 +187,13 @@ class WebToPay {
         $context = 'CALLBACK';
 
         try {
-            $data = self::validateAndParseData($query, $projectId, $password);
+            if (isset($userData['signedOnly']) || array_key_exists('signedOnly', (array) $userData)) {
+                throw new WebToPay_Exception_Configuration('checkResponse() expects the "signed_only" option, not "signedOnly"');
+            }
+            $signedOnly = isset($userData['signed_only']) || array_key_exists('signed_only', (array) $userData)
+                ? $userData['signed_only']
+                : false;
+            $data = self::validateAndParseData($query, $projectId, $password, $signedOnly);
             if ($logFile) {
                 $context .= self::formatLogIdentifiers($data, $data['type']);
             }
@@ -214,6 +220,7 @@ class WebToPay {
      * @param array   $query
      * @param integer $projectId
      * @param string  $password
+     * @param boolean $signedOnly
      *
      * @return array{type:'macro',status:WebToPay::STATUS_PAYMENT_CONFIRMED,...}
      *     |array{type:'macro',status:WebToPay::STATUS_REFUND,refund_amount:string,refund_currency:string,refund_timestamp:string,...}
@@ -221,8 +228,10 @@ class WebToPay {
      *
      * @throws WebToPayException
      */
-    public static function validateAndParseData(array $query, $projectId, $password) {
-        $factory = new WebToPay_Factory(array('projectId' => $projectId, 'password' => $password));
+    public static function validateAndParseData(array $query, $projectId, $password, $signedOnly = false) {
+        $factory = new WebToPay_Factory(
+            array('projectId' => $projectId, 'password' => $password, 'signedOnly' => $signedOnly)
+        );
         return $factory->validateAndParseData($query);
     }
 
@@ -731,7 +740,11 @@ class WebToPay_Factory {
     }
 
     public function validateAndParseData(array $query) {
-        WebToPay_CallbackValidator::preflight($query);
+        $signedOnly = $this->isSignedOnly();
+        WebToPay_CallbackValidator::preflight($query, $signedOnly);
+        if ($signedOnly) {
+            unset($query['ss1']);
+        }
 
         return $this->getCallbackValidator()->validateAndParseData($query);
     }
@@ -750,8 +763,28 @@ class WebToPay_Factory {
             $this->configuration['projectId'],
             $this->getSigner(),
             $this->getUtil(),
-            isset($this->configuration['password']) ? $this->configuration['password'] : null
+            isset($this->configuration['password']) ? $this->configuration['password'] : null,
+            $this->isSignedOnly()
         );
+    }
+
+    /**
+     * @return boolean
+     *
+     * @throws WebToPay_Exception_Configuration
+     */
+    private function isSignedOnly() {
+        if (array_key_exists('signed_only', $this->configuration)) {
+            throw new WebToPay_Exception_Configuration('WebToPay_Factory expects the "signedOnly" option, not "signed_only"');
+        }
+        if (!array_key_exists('signedOnly', $this->configuration)) {
+            return false;
+        }
+        if (!is_bool($this->configuration['signedOnly'])) {
+            throw new WebToPay_Exception_Configuration('The option to accept only signed callbacks must be true or false');
+        }
+
+        return $this->configuration['signedOnly'];
     }
 
     /**
@@ -1502,29 +1535,52 @@ class WebToPay_CallbackValidator {
     protected $password;
 
     /**
+     * @var boolean
+     */
+    protected $signedOnly = false;
+
+    /**
      * Constructs object
      *
      * @param integer $projectId
      * @param WebToPay_Sign_SignCheckerInterface $signer
      * @param WebToPay_Util $util
      * @param string|null $password
+     * @param boolean $signedOnly
      */
     public function __construct(
         $projectId,
         WebToPay_Sign_SignCheckerInterface $signer,
         WebToPay_Util $util,
-        $password = null
+        $password = null,
+        $signedOnly = false
     ) {
         $this->signer = $signer;
         $this->util = $util;
         $this->projectId = $projectId;
         $this->password = $password;
+        $this->signedOnly = $signedOnly !== false;
     }
 
-    public static function preflight(array $query) {
+    public static function preflight(array $query, $signedOnly = false) {
         self::validateRequestFields($query);
         if (self::hasSignatureField($query) && WebToPay_Sign_SS4SignChecker::decodeSignature($query) === false) {
             throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
+        }
+        if ($signedOnly) {
+            self::requirePayseraSignature($query);
+        }
+    }
+
+    public static function requirePayseraSignature(array $requestData) {
+        foreach (array('ss4', 'ss4_kid') as $field) {
+            if (!isset($requestData[$field]) || $requestData[$field] === '') {
+                throw new WebToPay_Exception_Callback(
+                    'Only callbacks signed by Paysera are accepted. Forward ss4 and ss4_kid, or turn off "Send data encrypted" '
+                    . 'in the Paysera project settings',
+                    WebToPayException::E_MISSING_SIGNATURE
+                );
+            }
         }
     }
 
@@ -1560,6 +1616,12 @@ class WebToPay_CallbackValidator {
     public function validateAndParseData(array $requestData) {
         self::validateRequestFields($requestData);
         $data = $requestData['data'];
+
+        if ($this->signedOnly) {
+            self::requirePayseraSignature($requestData);
+            $this->refusePasswordSigner();
+            unset($requestData['ss1']);
+        }
 
         if (self::hasSignatureField($requestData)) {
             if (!$this->signer->checkSign($requestData)) {
@@ -1612,6 +1674,14 @@ class WebToPay_CallbackValidator {
         }
 
         return $request;
+    }
+
+    private function refusePasswordSigner() {
+        if ($this->signer instanceof WebToPay_Sign_SS1SignChecker) {
+            throw new WebToPay_Exception_Configuration(
+                'The ss1 sign checker relies on the project password and cannot prove that Paysera signed the callback'
+            );
+        }
     }
 
     /**
