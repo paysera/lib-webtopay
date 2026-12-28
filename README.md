@@ -32,10 +32,10 @@ Another way to install library is using composer:
 // to install the latest version
 "composer require webtopay/libwebtopay
 
-// to install the oldest supported version (in some projects)
+// to install the old 1.x version (security fixes go into the latest 3.x release)
 "composer require webtopay/libwebtopay "^1.6"
 
-// to install version with new interface
+// to install the old 2.x version with the new interface (security fixes go into the latest 3.x release)
 "composer require webtopay/libwebtopay "^2.0"
 ```
 
@@ -48,6 +48,8 @@ use WebToPay;
 
 Pay attention that the ^3.0 version has the same interface as the ^2.0 but newest one is brought up to 
 PHP 7.4 standards  and code style like `strict_types`, type hints etc
+
+See [SECURITY.md](SECURITY.md) for the versions that get security fixes and for how to report a vulnerability.
 
 Testing
 =======
