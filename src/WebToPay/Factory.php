@@ -81,10 +81,11 @@ class WebToPay_Factory
      */
     public function useSandbox(bool $enableSandbox): self
     {
-        if ($enableSandbox) {
-            $this->environment = WebToPay_Config::SANDBOX;
-        } else {
-            $this->environment = WebToPay_Config::PRODUCTION;
+        $environment = $enableSandbox ? WebToPay_Config::SANDBOX : WebToPay_Config::PRODUCTION;
+        if ($this->environment !== $environment) {
+            $this->environment = $environment;
+            $this->signer = null;
+            $this->callbackValidator = null;
         }
 
         $this->configuration->switchEnvironment($this->environment);

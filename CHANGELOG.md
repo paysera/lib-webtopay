@@ -1,7 +1,13 @@
 Version history
 ===============
 Version 3.2.0 - unreleased
-    * Added an option to accept only callbacks signed by Paysera: pass `true` as the fourth argument of `WebToPay::validateAndParseData()` or set `'signedOnly' => true` in the `WebToPay_Factory` configuration. It is off by default. Turn off *Send data encrypted* in the Paysera project settings before you use it. The OpenSSL extension is required
+    * Added an option to accept only callbacks signed by Paysera: pass `true` as the fourth argument of `WebToPay::validateAndParseData()` or set `'signedOnly' => true` in the `WebToPay_Factory` configuration. It is off by default. Turn off *Send data encrypted* in the Paysera project settings and verify a signed callback before you use it. The OpenSSL extension is required. Older versions ignore the option without an error
+    * With the option on, a callback without ss2 or ss3 is refused with the new code WebToPayException::E_MISSING_SIGNATURE, and the validator refuses WebToPay_Sign_SS1SignChecker
+    * `WebToPay::validateAndParseData()` has a fourth parameter: a WebToPay subclass that overrides it with three parameters causes a fatal error on PHP 8, even when the option is off
+    * Subclasses that override `WebToPay_Factory::getCallbackValidator()`, the validator constructor or `WebToPay_Config::initConfig()` need to pass the option on. Otherwise it has no effect
+    * The ss2 and ss3 check uses only fields that hold a nonempty string. A missing ss3 passed as `null` no longer causes a TypeError when ss2 is present
+    * `WebToPay_Factory::useSandbox()` resets the callback validator and its key when the environment changes
+    * Fixed `src/includes.php`, which named a missing file
 
 Version 3.1.8 - 2026-12-12
     * Security: download the callback public key only over https. A public key route with the http scheme, with no scheme (`//host/...`) or with no host is refused with WebToPay_Exception_Configuration before any connection is made

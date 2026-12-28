@@ -22,7 +22,7 @@ declare(strict_types=1);
  * @package    WebToPay
  * @author     EVP International
  * @license    http://www.gnu.org/licenses/lgpl.html
- * @version    3.1.5
+ * @version    3.2.0
  * @link       http://www.webtopay.com/
  */
 
@@ -34,7 +34,7 @@ class WebToPay
     /**
      * WebToPay Library version.
      */
-    public const VERSION = '3.1.8';
+    public const VERSION = '3.2.0';
 
     /**
      * Server URL where all requests should go.
@@ -219,6 +219,9 @@ class WebToPay
         ?string $password,
         bool $signedOnly = false
     ): array {
+        if ($signedOnly) {
+            WebToPay_CallbackValidator::requirePayseraSignature($query);
+        }
         $factory = new WebToPay_Factory(
             [
                 WebToPay_Config::PARAM_PROJECT_ID => $projectId,

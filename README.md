@@ -37,6 +37,9 @@ Another way to install library is using composer:
 
 // to install version with new interface
 "composer require webtopay/libwebtopay "^2.0"
+
+// to install version that can accept only callbacks signed by Paysera
+"composer require webtopay/libwebtopay "^3.2"
 ```
 
 And then:
@@ -52,13 +55,37 @@ PHP 7.4 standards  and code style like `strict_types`, type hints etc
 Accept only callbacks signed by Paysera
 =======================================
 
-First turn off *Send data encrypted* in the Paysera project settings. The OpenSSL extension is required.
+Anyone who knows the project password can create an encrypted callback. With this option the library accepts only callbacks that Paysera signed with its private key (`ss2` or `ss3`). It is off by default. It needs version 3.2.0 or later and the OpenSSL extension.
+
+*Send data encrypted* belongs to the project, so changing it affects every shop, worker, and refund endpoint on the project ID. Switch in this order:
+
+1. Make sure that every handler passes `data` and the received `ss2` and `ss3` to the library. Passing the whole query is the easiest way.
+2. Turn off *Send data encrypted* in the Paysera project settings. Paysera builds every delivery attempt, retries included, with the project's current encryption setting.
+3. Verify a signed callback on every integration.
+4. Turn the option on in every place that handles callbacks or `accepturl` return data:
 
 ```php
 $data = WebToPay::validateAndParseData($_GET, $projectId, $password, true);
 ```
 
-With `WebToPay_Factory` set `'signedOnly' => true` in the configuration.
+```php
+$factory = new WebToPay_Factory([
+    WebToPay_Config::PARAM_PROJECT_ID => $projectId,
+    WebToPay_Config::PARAM_PASSWORD => $password,
+    WebToPay_Config::PARAM_SIGNED_ONLY => true,
+]);
+$data = $factory->getCallbackValidator()->validateAndParseData($_GET);
+```
+
+To go back, first turn the option off on every integration. Then you can turn *Send data encrypted* on again.
+
+- **Refused callbacks.** The library refuses a callback without `ss2` or `ss3` with `WebToPay_Exception_Callback` and code `WebToPayException::E_MISSING_SIGNATURE`. If *Send data encrypted* is still on, no payment is confirmed in your shop.
+- **Older versions ignore the option without an error.** Versions before 3.2.0 ignore the fourth argument and the `signedOnly` key. An older `WebToPay.php` loaded by another plugin does the same. Use the constant `WebToPay_Config::PARAM_SIGNED_ONLY`: it fails on an older version. With the static method, check `defined('WebToPay_Config::PARAM_SIGNED_ONLY')` first.
+- **Plan the move to 4.0.** Paysera plans to stop sending `ss2` and `ss3` by 30 June 2027, possibly earlier. After that, 3.x cannot verify signed callbacks. Move to 4.0.0 once it is released.
+- **Use a literal boolean.** The factory refuses any other type. Convert text settings yourself: PHP can turn `'false'` into `true` and `''` into `false` before the library sees the value.
+- **Keep callback URLs private.** Signed data is not confidential. `data` is only base64-encoded, so anyone who can read the query string can read the payment and buyer fields. Keep the query strings of the callback and `accepturl` endpoints out of access logs.
+- **Key download.** `WebToPay::validateAndParseData()` refuses an unsigned callback before it downloads the public key. `getCallbackValidator()` downloads the key first. To avoid that, call `WebToPay_CallbackValidator::requirePayseraSignature($_GET)` before it.
+- **Custom code.** With the option on, the validator ignores `ss1` and refuses `WebToPay_Sign_SS1SignChecker`. If you supply your own checker, it must verify Paysera's public key signature. A factory subclass that overrides `getCallbackValidator()` and a validator subclass with its own constructor must pass `isSignedOnly()` on. A `WebToPay_Config` subclass that overrides `initConfig()` must call the parent method. Otherwise encrypted callbacks are still accepted.
 
 Testing
 =======

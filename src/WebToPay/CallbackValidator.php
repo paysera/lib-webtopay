@@ -15,7 +15,7 @@ class WebToPay_CallbackValidator
 
     protected ?string $password;
 
-    protected bool $signedOnly;
+    protected bool $signedOnly = false;
 
     /**
      * Constructs object
@@ -41,6 +41,22 @@ class WebToPay_CallbackValidator
     }
 
     /**
+     * @param array<string, mixed> $requestData
+     *
+     * @throws WebToPay_Exception_Callback
+     */
+    public static function requirePayseraSignature(array $requestData): void
+    {
+        if (WebToPay_Sign_SSOpenSslSignChecker::findSignatureField($requestData) === null) {
+            throw new WebToPay_Exception_Callback(
+                'Only callbacks signed by Paysera are accepted. Forward ss2 and ss3, or turn off "Send data encrypted" '
+                . 'in the Paysera project settings',
+                WebToPayException::E_MISSING_SIGNATURE
+            );
+        }
+    }
+
+    /**
      * Parses callback parameters from query parameters and checks if sign is correct.
      * Request has parameter "data", which is signed and holds all callback parameters
      *
@@ -59,6 +75,12 @@ class WebToPay_CallbackValidator
 
         $data = $requestData['data'];
 
+        if ($this->signedOnly) {
+            self::requirePayseraSignature($requestData);
+            $this->refusePasswordSigner();
+            unset($requestData['ss1']);
+        }
+
         if (isset($requestData['ss1']) || isset($requestData['ss2']) || isset($requestData['ss3'])) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback(
@@ -71,13 +93,6 @@ class WebToPay_CallbackValidator
 
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
-            if ($this->signedOnly) {
-                throw new WebToPay_Exception_Callback(
-                    'Only callbacks signed by Paysera are accepted. Forward ss2 and ss3, or turn off "Send data encrypted" '
-                    . 'in the Paysera project settings'
-                );
-            }
-
             if (null === $this->password) {
                 throw new WebToPay_Exception_Configuration('You have to provide project password');
             }
@@ -117,6 +132,18 @@ class WebToPay_CallbackValidator
         }
 
         return $request;
+    }
+
+    /**
+     * @throws WebToPay_Exception_Configuration
+     */
+    private function refusePasswordSigner(): void
+    {
+        if ($this->signer instanceof WebToPay_Sign_SS1SignChecker) {
+            throw new WebToPay_Exception_Configuration(
+                'The ss1 sign checker relies on the project password and cannot prove that Paysera signed the callback'
+            );
+        }
     }
 
     /**

@@ -156,7 +156,7 @@ class StaticMethods_WebToPayCase extends AbstractTestCase
 
         $this->assertSame(
             [],
-            WebToPay::validateAndParseData(['data' => 'encodedData'], 123, 'password', ...$signedOnlyArgument)
+            WebToPay::validateAndParseData(['data' => 'encodedData', 'ss3' => 'x'], 123, 'password', ...$signedOnlyArgument)
         );
     }
 

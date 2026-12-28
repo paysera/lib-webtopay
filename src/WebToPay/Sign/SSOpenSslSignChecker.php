@@ -25,6 +25,20 @@ class WebToPay_Sign_SSOpenSslSignChecker implements WebToPay_Sign_SignCheckerInt
     }
 
     /**
+     * @param array<string, mixed> $request
+     */
+    public static function findSignatureField(array $request): ?string
+    {
+        foreach (['ss3', 'ss2'] as $field) {
+            if (is_string($request[$field] ?? null) && $request[$field] !== '') {
+                return $field;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Checks signature
      *
      * @param array<string, mixed> $request
@@ -35,15 +49,11 @@ class WebToPay_Sign_SSOpenSslSignChecker implements WebToPay_Sign_SignCheckerInt
      */
     public function checkSign(array $request): bool
     {
-        $signTypeKeysAvailable = array_intersect(
-            array_keys(self::SIGN_TYPE_TO_HASH_ALGO_MAP),
-            array_keys($request)
-        );
-        if (!isset($request['data']) || count($signTypeKeysAvailable) === 0) {
+        $signTypeKey = self::findSignatureField($request);
+        if (!isset($request['data']) || $signTypeKey === null) {
             throw new WebToPay_Exception_Callback('Not enough parameters in callback. Possible version mismatch');
         }
 
-        $signTypeKey = end($signTypeKeysAvailable);
         $ssValue = $this->util->decodeSafeUrlBase64($request[$signTypeKey]);
         $ok = openssl_verify(
             $request['data'],
