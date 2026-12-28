@@ -21,11 +21,20 @@ class DemoShopTest extends TestCase {
             'demo_shop/includes/helpers.php', 'demo_shop/includes/config.php') as $path) {
             copy(dirname(__DIR__) . '/' . $path, $this->dir . '/' . $path);
         }
+        $this->configure('test-password', '123');
         symlink(dirname(__DIR__) . '/src/WebToPay', $this->dir . '/src/WebToPay');
         symlink(dirname(__DIR__) . '/demo_shop/templates', $this->shop . '/templates');
         $details = openssl_pkey_get_details(self::$key);
         $key = array('kid' => 'demo', 'alg' => 'RS256', 'public_key' => $details['key']);
         file_put_contents($this->dir . '/src/callback-signing-keys.json', json_encode(array('keys' => array($key))));
+    }
+
+    private function configure($password, $projectId) {
+        $config = file_get_contents(dirname(__DIR__) . '/demo_shop/includes/config.php');
+        $config = str_replace("=> 'YOUR_PROJECT_PASSWORD'", "=> '" . $password . "'", $config, $passwords);
+        $config = str_replace("'projectid' => 0", "'projectid' => " . $projectId, $config, $projectIds);
+        $this->assertSame(array(1, 1), array($passwords, $projectIds));
+        file_put_contents($this->shop . '/includes/config.php', $config);
     }
 
     /** @after */
@@ -45,7 +54,7 @@ class DemoShopTest extends TestCase {
         $query = array('answer' => $answer);
         if ($fields) {
             $util = new WebToPay_Util();
-            $query['data'] = $util->encodeSafeUrlBase64(http_build_query($fields + array('projectid' => 6028)));
+            $query['data'] = $util->encodeSafeUrlBase64(http_build_query($fields + array('projectid' => 123)));
             openssl_sign($query['data'], $signature, self::$key, OPENSSL_ALGO_SHA256);
             $query['ss4'] = $util->encodeSafeUrlBase64($signature);
             $query['ss4_kid'] = 'demo';
@@ -82,6 +91,17 @@ class DemoShopTest extends TestCase {
             'requestid' => '4321', 'refund_timestamp' => '1730000000',
             'refund_amount' => $amount, 'refund_currency' => 'EUR',
         );
+    }
+
+    public function testDemoStopsUntilItIsConfigured() {
+        foreach (array(array('YOUR_PROJECT_PASSWORD', '123'), array('', '123'), array('test-password', '0')) as $values) {
+            $this->configure($values[0], $values[1]);
+            foreach (array('index', 'buy', 'orders', 'paymentMethod', 'request', 'response', 'sms') as $page) {
+                $output = $this->finish($this->start($page, $this->payment('1')));
+                $this->assertNotFalse(strpos($output, 'Set your project ID and password'), $page);
+            }
+        }
+        $this->assertFalse(is_file($this->shop . '/var/data.php'));
     }
 
     public function testConcurrentWritersAndRepeatedRefunds() {
