@@ -20,6 +20,25 @@ if (PHP_VERSION_ID >= 70100) {
     $encrypted = array('data' => $util->encodeSafeUrlBase64($iv . $text . $tag));
     $modes = array(false, true);
 }
+$data = $util->encodeSafeUrlBase64('projectid=123&status=1');
+openssl_sign($data, $signature, $key, OPENSSL_ALGO_SHA256);
+$signed = array('data' => $data, 'ss4' => $util->encodeSafeUrlBase64($signature), 'ss4_kid' => 'test');
+$signedOnlyOptions = array('signed_only' => true, 'log' => $dir . '/signed-only.log') + $options;
+$result = WebToPay::validateAndParseData($signed, 123, 'private', true);
+echo $result['status'], "\n";
+$result = WebToPay::checkResponse($signed, $signedOnlyOptions);
+echo $result['status'], "\n";
+foreach (array($signedOnlyOptions, array('signedOnly' => true) + $options, array('signed_only' => 'yes') + $options) as $userData) {
+    try {
+        WebToPay::checkResponse($encrypted, array('log' => $dir . '/signed-only.log') + $userData);
+        echo "accepted\n";
+    } catch (WebToPayException $exception) {
+        echo get_class($exception), "\n";
+    }
+}
+foreach (file($dir . '/signed-only.log') as $entry) {
+    echo substr($entry, 0, 3), "\n";
+}
 foreach ($modes as $signedOnly) {
     $userData = array('projectid' => 123, 'sign_password' => 'private') + ($signedOnly ? array('signed_only' => true) : array());
     try {

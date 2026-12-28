@@ -184,7 +184,13 @@ class WebToPay {
         $context = 'CALLBACK';
 
         try {
-            $data = self::validateAndParseData($query, $projectId, $password, !empty($userData['signed_only']));
+            if (isset($userData['signedOnly']) || array_key_exists('signedOnly', (array) $userData)) {
+                throw new WebToPay_Exception_Configuration('checkResponse() expects the "signed_only" option, not "signedOnly"');
+            }
+            $signedOnly = isset($userData['signed_only']) || array_key_exists('signed_only', (array) $userData)
+                ? $userData['signed_only']
+                : false;
+            $data = self::validateAndParseData($query, $projectId, $password, $signedOnly);
             if ($logFile) {
                 $context .= self::formatLogIdentifiers($data, $data['type']);
             }

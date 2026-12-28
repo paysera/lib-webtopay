@@ -64,9 +64,35 @@ Callback signatures
 
 For a signed callback the library checks only `ss4` against the key identified by `ss4_kid`. It refuses a signed callback without a valid `ss4`. Encrypted callbacks carry no signature fields and depend on the project password alone. Keep it secret. Paysera encrypts callbacks only if the project uses encryption. Decryption requires PHP 7.1 or later. Older PHP versions refuse encrypted callbacks.
 
-To accept only callbacks signed by Paysera, first turn off *Send data encrypted* in the Paysera project settings. Then pass `true` as the fourth argument of `WebToPay::validateAndParseData()`, set `'signedOnly' => true` in the `WebToPay_Factory` configuration, or add `'signed_only' => true` to the second argument of `WebToPay::checkResponse()`.
+By default the library also accepts encrypted callbacks. To refuse them, see [Accept only signed callbacks](#accept-only-signed-callbacks). The instructions for encrypted callbacks below apply only while that option is off.
 
 For encrypted callbacks, omit the signature fields. The library treats `null` and `''` as absent. Any nonempty value in `ss1`, `ss2`, `ss3`, `ss4`, or `ss4_kid` requires signature verification. A signed callback still needs both `ss4` and `ss4_kid`.
+
+### Accept only signed callbacks
+
+Anyone who knows the project password can create an encrypted callback. To accept only callbacks signed by Paysera, turn the option on:
+
+- Pass `true` as the fourth argument of `WebToPay::validateAndParseData()`.
+- Set `'signedOnly' => true` in the `WebToPay_Factory` configuration.
+- Add `'signed_only' => true` to the second argument of `WebToPay::checkResponse()`.
+
+The library then refuses a callback without `ss4` and `ss4_kid` with code `E_MISSING_SIGNATURE`. Note the following:
+
+- **Set it everywhere.** Set the option on every call and every factory that handles callbacks or `accepturl` return data, refund workers included. It is not a project-wide setting.
+- **Use a literal boolean.** The library refuses any other type, so convert text settings first.
+- **Use the matching name.** The factory refuses `signed_only`, and `checkResponse()` refuses `signedOnly`.
+- **Check the version.** The option needs 1.10.0 or later. Older versions ignore it without an error. Check that `WebToPay::LIBRARY_VERSION` exists.
+- **Keep callback URLs private.** Signed data is not confidential. `data` is only base64-encoded, so anyone who can read the query string can read the payment and buyer fields. Keep the query strings of the callback and `accepturl` endpoints out of access logs.
+- **Custom code.** With the option on, the validator requires `ss4` and `ss4_kid`, ignores `ss1`, and refuses `WebToPay_Sign_SS1SignChecker`. If you supply your own checker, it must verify Paysera's public key signature. A factory subclass that overrides `getCallbackValidator()` must pass the option as the fifth argument of the validator. `$factory->validateAndParseData()` refuses unsigned callbacks and ignores `ss1` even without it.
+
+*Send data encrypted* belongs to the project, so changing it affects every shop, worker, and refund endpoint on the project ID. If it is on, switch in this order:
+
+1. Complete [Switch a project to ss4](#switch-a-project-to-ss4) with the option off on every integration, including *Used documentation version* 4.0. Every handler must forward `data`, `ss4`, and `ss4_kid`.
+2. Turn off *Send data encrypted*. Paysera builds every delivery attempt, retries included, with the project's current encryption setting.
+3. Verify a signed callback on every integration.
+4. Turn the option on.
+
+To go back, first turn `signedOnly` off on every integration. Then you can turn *Send data encrypted* on again or return to an older library. An older library ignores the option without an error. If it supports decryption, it accepts encrypted callbacks again. See also [Rollback](#what-changes-on-a-shared-project).
 
 ### Payment and refund status
 
@@ -79,9 +105,9 @@ A 4.0.0 repeat request can restore an order created with 1.6. The callback keeps
 ### Switch a project to ss4
 
 1. **Prepare every integration that shares the project ID.** Stage an ss4 handler for every shop, worker, and refund endpoint before changing the setting or sending any live 4.0 request. Use the 4.0.0 line, the 1.10.0 line for the older API, or a compatible custom handler. Check the release is available before installing it.
-   - Pass the whole query to `validateAndParseData()` unchanged. If you filter parameters, allow `data`, `ss4`, and `ss4_kid` for signed callbacks. Forward `data` alone for encrypted callbacks.
+   - Pass the whole query to `validateAndParseData()` unchanged. If you filter parameters, allow `data`, `ss4`, and `ss4_kid` for signed callbacks. Forward `data` alone for encrypted callbacks while `signedOnly` is off.
 2. **Test Checkout Classic on production.** Check whether *Allow test payments* is already enabled. Turn it on if needed. Create a new order through the normal payment page redirect with `test=1` and send the callback to the prepared handler. Keep `useSandbox` off. The `test=1` request does not mark the project. Avoid `buildRepeatRequest()` during testing. It omits `test` and can mark the project even for a test order.
-   - For signed callbacks, check that `data`, `ss4`, and `ss4_kid` arrive, that the ID appears in the production key list, and that `validateAndParseData()` succeeds. For encrypted callbacks, verify decryption instead.
+   - For signed callbacks, check that `data`, `ss4`, and `ss4_kid` arrive, that the ID appears in the production key list, and that `validateAndParseData()` succeeds. For encrypted callbacks with `signedOnly` off, verify decryption instead.
    - Match the order ID, amount, currency, and test flag against your records. Accept `test=1` only for an order created as a test. Never fulfil a live order from a test callback, even with status 1.
    - After testing, restore the previous *Allow test payments* setting. If you enabled it for this test, turn it off.
 3. **Save *Used documentation version* as 4.0** in the Paysera project settings. If the option is unavailable, postpone the switch. This setting covers earlier payments, repeat requests, refunds, and retries that could otherwise lack `ss4`.
@@ -92,7 +118,7 @@ A 4.0.0 repeat request can restore an order created with 1.6. The callback keeps
 
 - **Checkout payment confirmation (status 1).** Check Paysera records for full or partial refunds before requesting a repeat in *Received payments*. A repeat can still report status 1 after a refund. Never fulfil an order on a late status 1 alone. Reconcile all refunds first and process each payment only once.
 - **Payment report (status 4).** Reconcile the report against the recipient account using the order and request IDs. The report does not confirm receipt. A status 1 callback may never follow.
-- **Refund (status 5).** Verify the signature or decrypt the callback as for a payment. Record each refund separately using the `refund_*` fields. If a refund notification is missing, reconcile the refund against Paysera's records. Repeating a payment cannot recover a refund notification.
+- **Refund (status 5).** Verify the signature as for a payment, or decrypt the callback if `signedOnly` is off. Record each refund separately using the `refund_*` fields. If a refund notification is missing, reconcile the refund against Paysera's records. Repeating a payment cannot recover a refund notification.
 - **SMS.** Validate the SMS callback and match its `id` against your records. SMS callbacks have no payment `status`. Reconcile missed messages against Paysera records separately from *Received payments*.
 
 Make processing safe to repeat and return HTTP 200 with the body `OK` after processing.
@@ -103,21 +129,21 @@ Library versions 4.0.0 and 1.10.0 send payment requests with protocol version 4.
 
 While Paysera still sends legacy signatures, signed callbacks for requests from 1.6 include `ss1` and `ss2`, plus `ss3` from 1.9. Paysera can stop sending them for 4.0 callbacks on marked projects. A mark alone does not remove them from another shop's explicit 1.6 request. A separate rollout can remove them for the whole project, including older requests. Migrate before the planned legacy cutoff on 30 June 2027.
 
-**Rollback.** Keep an ss4-capable handler if you revert the rest of the shop. Once Paysera stops sending legacy signatures, 3.x and 1.8.1 cannot verify signed callbacks. Lowering the setting alone does not restore them. Paysera support can disable automatic marking, but that does not undo a 4.0 request or a wider rollout. Restore a working ss4 handler, verify delivery, and [recover missed notifications](#recover-missed-notifications) by type.
+**Rollback.** Keep an ss4-capable handler if you revert the rest of the shop. Turn `signedOnly` off on every integration before you turn *Send data encrypted* on again. Once Paysera stops sending legacy signatures, 3.x and 1.8.1 cannot verify signed callbacks. Lowering the setting alone does not restore them. Paysera support can disable automatic marking, but that does not undo a 4.0 request or a wider rollout. Restore a working ss4 handler, verify delivery, and [recover missed notifications](#recover-missed-notifications) by type.
 
 ### Keys and errors
 
 Use the [production key list](https://www.paysera.com/download/callback-signing-keys.json) for both test and live Checkout Classic payments. Paysera rebuilds and signs each signed callback on retry with the sender's current key. During rotation, the next public key is listed before use and the previous one stays listed during the transition.
 
-Use `$factory->validateAndParseData($_GET)` or `WebToPay::validateAndParseData()` to check the callback fields before loading keys. Calling `getCallbackValidator()` directly loads the keys immediately. Request a new validator for each callback because a validator retains its original list. Even encrypted callbacks require a usable list. A malformed or duplicate key leaves other valid IDs usable. There is no fallback to `public.key`.
+Use `$factory->validateAndParseData($_GET)` or `WebToPay::validateAndParseData()` to check the callback fields before loading keys. With `signedOnly` on, both refuse an unsigned callback without loading keys. Calling `getCallbackValidator()` directly loads the keys immediately. Request a new validator for each callback because a validator retains its original list. Even encrypted callbacks require a usable list. A malformed or duplicate key leaves other valid IDs usable. There is no fallback to `public.key`.
 
 Catch `WebToPayException`. If validation or processing fails, do not return `OK`. In a private log, record the error class, code, and safe diagnostic message. For connection and configuration errors, include the message from `getPrevious()` when available. Keep the demo’s PHP error log private. Never log the exception as a string, stack traces, passwords, callback payloads, signatures, or raw SMS responses. Keep diagnostics out of public responses.
 
 - Alert on `WebToPay_Exception_Configuration`. Check for a missing or invalid saved list, missing OpenSSL or JSON support, and a missing password. Below PHP 7.1, a callback without signature fields can also cause this error because decryption is unavailable.
 - If callback validation raises `E_SERVICE`, check the key service. The client can retry a temporary key download failure once within its original time budget. If `smsAnswer()` raises `E_SERVICE`, check delivery before retrying. Never repeat an SMS answer automatically.
-- For repeated `E_DECRYPTION` errors, check the project password and whether the handler forwards the signature fields. Damaged data can also cause this error.
+- `E_DECRYPTION` occurs only when `signedOnly` is off. For repeated errors, check the project password and whether the handler forwards the signature fields. Damaged data can also cause this error.
 - Repeated `E_UNKNOWN_KEY_ID` errors can mean the list is stale. Check the published list for the correct environment. For saved lists, the message includes the file age when available. Never trust a key supplied by a caller.
-- Alert on `E_MISSING_SIGNATURE` when a signed callback lacks `ss4` or `ss4_kid`. Check the project version and parameter filters. If all signature fields are missing or empty, the library tries decryption.
+- Alert on `E_MISSING_SIGNATURE`. The callback lacks `ss4` or `ss4_kid`. Check the project version and parameter filters. With `signedOnly` on, also check that *Send data encrypted* is off. If all signature fields are missing or empty and `signedOnly` is off, the library tries decryption instead.
 
 ### Separately configured sandbox
 

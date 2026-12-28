@@ -70,6 +70,9 @@ class WebToPayTest extends TestCase {
         $missing = (string) WebToPayException::E_MISSING_SIGNATURE;
         $encrypted = PHP_VERSION_ID < 70100 ? array($missing, $missing) : array('1', '1', $missing, $missing);
         $this->assertSame($encrypted, array_slice($output, -5 - count($encrypted), count($encrypted)));
+        $configuration = 'WebToPay_Exception_Configuration';
+        $signedOnly = array('1', '1', 'WebToPay_Exception_Callback', $configuration, $configuration, 'OK', 'ERR', 'ERR', 'ERR');
+        $this->assertSame($signedOnly, array_slice($output, -14 - count($encrypted), 9));
         $this->assertCount(5, $entries);
         foreach (array('OK', 'ERR', 'ERR', 'ERR', 'OK') as $index => $result) {
             $this->assertSame(0, strpos($entries[$index], $result . ' '));
