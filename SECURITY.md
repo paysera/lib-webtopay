@@ -17,4 +17,10 @@ This policy covers the code in this repository. Report vulnerabilities in Payser
 
 ## Supported versions
 
-Security fixes go into the latest release. Update to it before you report a problem.
+Security fixes go into the latest 3.x release. If you use 1.x or 2.x, move to 3.x to get them.
+
+If you copied `WebToPay.php` or the `src` folder into your project by hand, no package manager updates that copy.
+Replace it with the files of the latest release. `WebToPay::VERSION` shows which version you have.
+
+If you can, check whether the latest release has the problem too. Report it in any case, and do not wait until you have
+updated.
