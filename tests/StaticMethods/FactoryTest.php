@@ -10,6 +10,8 @@ class StaticMethods_FactoryCase extends AbstractTestCase
 {
     private const KEY_LIST_URL = 'https://www.paysera.com/download/callback-signing-keys.json';
 
+    private const SIGNED_CALLBACK = ['data' => 'eA==', 'ss4' => 'eA==', 'ss4_kid' => 'k1'];
+
     private const SANDBOX_KEY_LIST_URL = 'https://sandbox.paysera.com/download/callback-signing-keys.json';
 
     public function testEachValidatorLoadsTheCurrentKeyListForItsEnvironment(): void
@@ -62,7 +64,7 @@ class StaticMethods_FactoryCase extends AbstractTestCase
         $client->method('getKeyMaterial')->willReturnCallback(static function (string $url) use ($responsesByUrl) {
             return $responsesByUrl[$url];
         });
-        $factory = $this->createFactoryWithClient($client);
+        $factory = $this->createFactoryWithClient($client, false);
 
         $this->expectException($expectedException);
         if ($openSslAvailable) {
@@ -70,6 +72,28 @@ class StaticMethods_FactoryCase extends AbstractTestCase
         }
         $this->expectExceptionMessage($expectedMessage);
         $factory->getCallbackValidator();
+    }
+
+    /**
+     * @dataProvider getCallbackValidatorFailureDataProvider
+     *
+     * @param array<string, string> $responsesByUrl
+     */
+    public function testSignedCallbackFailure(
+        bool $openSslAvailable,
+        array $responsesByUrl,
+        string $expectedException,
+        string $expectedMessage
+    ): void {
+        $this->mockOpenSslAvailability($openSslAvailable);
+        $client = $this->createMock(WebToPay_WebClient::class);
+        $client->method('getKeyMaterial')->willReturnCallback(static function (string $url) use ($responsesByUrl) {
+            return $responsesByUrl[$url];
+        });
+
+        $this->expectException($expectedException);
+        $this->expectExceptionMessage($expectedMessage);
+        $this->createFactoryWithClient($client)->getCallbackValidator()->validateAndParseData(self::SIGNED_CALLBACK);
     }
 
     public function getCallbackValidatorFailureDataProvider(): array
@@ -115,7 +139,17 @@ class StaticMethods_FactoryCase extends AbstractTestCase
         $client = $this->createMock(WebToPay_WebClient::class);
         $client->expects($this->once())->method('getKeyMaterial')->with(self::KEY_LIST_URL)->willThrowException($refusal);
         $this->expectExceptionObject($refusal);
-        $this->createFactoryWithClient($client)->getCallbackValidator();
+        $this->createFactoryWithClient($client, false)->getCallbackValidator();
+    }
+
+    public function testSignedCallbackIsRefusedWhenAKeyDownloadIsRefused(): void
+    {
+        $this->mockOpenSslAvailability(true);
+        $refusal = new WebToPayException('Key service unavailable', WebToPayException::E_SERVICE);
+        $client = $this->createMock(WebToPay_WebClient::class);
+        $client->expects($this->once())->method('getKeyMaterial')->with(self::KEY_LIST_URL)->willThrowException($refusal);
+        $this->expectExceptionObject($refusal);
+        $this->createFactoryWithClient($client)->getCallbackValidator()->validateAndParseData(self::SIGNED_CALLBACK);
     }
 
     private function mockOpenSslAvailability(bool $available): void
@@ -126,10 +160,10 @@ class StaticMethods_FactoryCase extends AbstractTestCase
             ->andReturn($available);
     }
 
-    private function createFactoryWithClient(WebToPay_WebClient $webClientMock): WebToPay_Factory
+    private function createFactoryWithClient(WebToPay_WebClient $webClientMock, bool $signedOnly = true): WebToPay_Factory
     {
         $factoryMock = $this->getMockBuilder(WebToPay_Factory::class)
-            ->setConstructorArgs([['projectId' => 123, 'password' => 'abc']])
+            ->setConstructorArgs([['projectId' => 123, 'password' => 'abc', 'signedOnly' => $signedOnly]])
             ->onlyMethods(['getWebClient'])
             ->getMock();
         $factoryMock

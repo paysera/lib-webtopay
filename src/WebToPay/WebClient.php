@@ -191,12 +191,12 @@ class WebToPay_WebClient
             $content = '';
             $headerEnd = false;
             $bodyLength = null;
-            while (!feof($fp)) {
+            while (!stream_get_meta_data($fp)['eof']) {
                 $this->setRemainingTimeout($fp, $deadline);
                 $chunk = @fread($fp, 8192);
                 $this->checkTimeout($fp, $deadline);
                 if ($chunk === false || $chunk === '') {
-                    if (feof($fp)) {
+                    if (stream_get_meta_data($fp)['eof']) {
                         break;
                     }
                     throw new WebToPayException(

@@ -15,6 +15,8 @@ if (!class_exists('WebToPay')) {
     include(dirname(__FILE__) . '/WebToPay/Sign/SS1SignChecker.php');
     include(dirname(__FILE__) . '/WebToPay/Sign/SSOpenSslSignChecker.php');
     include(dirname(__FILE__) . '/WebToPay/Sign/SS4SignChecker.php');
+    include(dirname(__FILE__) . '/WebToPay/Sign/DownloadedKeySignChecker.php');
+    include(dirname(__FILE__) . '/WebToPay/KeyCache.php');
     include(dirname(__FILE__) . '/WebToPay/CallbackValidator.php');
     include(dirname(__FILE__) . '/WebToPay/Factory.php');
     include(dirname(__FILE__) . '/WebToPay/Functions.php');

@@ -193,10 +193,24 @@ class WebToPay_Factory
             throw new WebToPay_Exception_Configuration('The OpenSSL extension is required to check callback signatures');
         }
 
-        return WebToPay_Sign_SS4SignChecker::createFromKeyList(
-            $this->getWebClient()->getKeyMaterial($this->getUrlBuilder()->buildForCallbackSigningKeys()),
-            $this->getUtil()
+        $signer = new WebToPay_Sign_DownloadedKeySignChecker(
+            $this->getWebClient(),
+            $this->getUrlBuilder()->buildForCallbackSigningKeys(),
+            $this->getUtil(),
+            $this->createKeyCache()
         );
+        if (!$this->configuration->isSignedOnly()) {
+            $signer->loadKey();
+        }
+
+        return $signer;
+    }
+
+    private function createKeyCache(): ?WebToPay_KeyCache
+    {
+        $directory = (string) $this->configuration->getKeyCacheDirectory();
+
+        return $directory === '' ? null : new WebToPay_KeyCache($directory);
     }
 
     /**
