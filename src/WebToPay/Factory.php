@@ -256,10 +256,28 @@ class WebToPay_Factory {
             return $this->createSignerFromSavedKeyList($savedKeyListFile);
         }
 
-        return WebToPay_Sign_SS4SignChecker::createFromKeyList(
-            $this->getWebClient()->getKeyMaterial($this->getCallbackSigningKeysUrl()),
-            $this->getUtil()
+        $signer = new WebToPay_Sign_DownloadedKeySignChecker(
+            $this->getWebClient(),
+            $this->getCallbackSigningKeysUrl(),
+            $this->getUtil(),
+            $this->createKeyCache()
         );
+        if (!$this->isSignedOnly()) {
+            $signer->loadKey();
+        }
+
+        return $signer;
+    }
+
+    /**
+     * @return WebToPay_KeyCache|null
+     */
+    private function createKeyCache() {
+        $directory = isset($this->configuration['keyCacheDirectory'])
+            ? (string) $this->configuration['keyCacheDirectory']
+            : '';
+
+        return $directory === '' ? null : new WebToPay_KeyCache($directory);
     }
 
     /**

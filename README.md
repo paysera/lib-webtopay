@@ -135,7 +135,7 @@ While Paysera still sends legacy signatures, signed callbacks for requests from 
 
 Use the [production key list](https://www.paysera.com/download/callback-signing-keys.json) for both test and live Checkout Classic payments. Paysera rebuilds and signs each signed callback on retry with the sender's current key. During rotation, the next public key is listed before use and the previous one stays listed during the transition.
 
-Use `$factory->validateAndParseData($_GET)` or `WebToPay::validateAndParseData()` to check the callback fields before loading keys. With `signedOnly` on, both refuse an unsigned callback without loading keys. Calling `getCallbackValidator()` directly loads the keys immediately. Request a new validator for each callback because a validator retains its original list. Even encrypted callbacks require a usable list. A malformed or duplicate key leaves other valid IDs usable. There is no fallback to `public.key`.
+Use `$factory->validateAndParseData($_GET)` or `WebToPay::validateAndParseData()` to check the callback fields before loading keys. With `signedOnly` the library downloads the list when it checks a signature, and it refuses a callback without signature fields before that. Without `signedOnly`, `getCallbackValidator()` loads the list at once, and even encrypted callbacks require a usable list. A validator that you keep between calls downloads the list again after 5 minutes. With a [saved list](#using-a-saved-list) it retains the original list, so request a new validator for each callback. A malformed or duplicate key leaves other valid IDs usable. There is no fallback to `public.key`.
 
 Catch `WebToPayException`. If validation or processing fails, do not return `OK`. In a private log, record the error class, code, and safe diagnostic message. For connection and configuration errors, include the message from `getPrevious()` when available. Keep the demo’s PHP error log private. Never log the exception as a string, stack traces, passwords, callback payloads, signatures, or raw SMS responses. Keep diagnostics out of public responses.
 
@@ -187,9 +187,27 @@ The library tries another CA bundle only after a certificate or CA failure.
 3. PHP 5.6 and later can use the file specified by `openssl.cafile`.
 4. The library also checks common system bundles in `/etc/ssl` and `/etc/pki`.
 
+### Reusing the downloaded list
+
+To reuse the key list between callbacks, set `keyCacheDirectory` in the `WebToPay_Factory` configuration. By default the library saves nothing.
+
+```php
+$factory = new WebToPay_Factory(array(
+    'projectId' => $projectId,
+    'password' => $password,
+    'keyCacheDirectory' => '/srv/shop/var/paysera-keys',
+));
+```
+
+- Create the directory outside the web root. Only the user that runs your shop may have write access. Never use a shared temporary directory such as `/tmp`.
+- The library uses a saved key list for at most 5 minutes, then downloads it again. A withdrawn key can therefore stay valid for up to 5 minutes.
+- An unknown key ID makes the library download the list again early. It starts at most one download every 30 seconds. It can refuse callbacks while a download is still running, and for up to 30 seconds after a failed one. Paysera sends them again later.
+- If the library cannot write to the directory or lock a file there, it raises `WebToPay_Exception_Configuration`.
+- A [saved list](#using-a-saved-list) takes precedence over this directory.
+
 ### Using a saved list
 
-On busy sites, schedule a refresh of the saved list to avoid a remote request per callback. Refresh regularly, for example every hour, and after each rotation notice. Alert on refresh failures. If the host cannot download the list over verified HTTPS, use another trusted computer. Wait for Paysera to publish the first key.
+If you want to control when the list changes, schedule your own refresh of a saved list. Refresh regularly, for example every hour, and after each rotation notice. Alert on refresh failures. If the host cannot download the list over verified HTTPS, use another trusted computer. Wait for Paysera to publish the first key.
 
 Download the correct list over verified HTTPS to a temporary file in the same directory as the saved list. Verify that the list contains the current key and any announced replacement. Rename the temporary file over the saved list. Never deploy a test list to production.
 
@@ -197,7 +215,7 @@ Save `callback-signing-keys.json` next to the file you include (in `src` for `sr
 
 With Composer, keep files outside `vendor`. Set `callbackSigningKeysFile` for production and `sandboxCallbackSigningKeysFile` for the sandbox. If you configure a path, supply a separate file for each environment you use. A missing, shared, or invalid configured file raises `WebToPay_Exception_Configuration`. Refresh the file before a rotation and remove withdrawn keys promptly. The library cannot update the saved list for you. A saved list takes precedence even when a key ID is unknown. To resume downloads, remove the default file or clear the configured paths and remove any default file.
 
-The options `caFile`, `callbackSigningKeysFile`, and `sandboxCallbackSigningKeysFile` work only with a `WebToPay_Factory` that you create.
+The options `caFile`, `keyCacheDirectory`, `callbackSigningKeysFile`, and `sandboxCallbackSigningKeysFile` work only with a `WebToPay_Factory` that you create.
 The static calls, such as `WebToPay::validateAndParseData` and `WebToPay::checkResponse`, cannot name another file:
 they use the saved file next to WebToPay.php when it exists, and download the key list otherwise.
 
