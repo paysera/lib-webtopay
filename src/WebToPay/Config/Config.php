@@ -154,9 +154,26 @@ class WebToPay_Config
             $this->initProperty($targetProperty, $envName);
         }
 
-        $this->signedOnly = (bool) ($this->customParams[self::PARAM_SIGNED_ONLY] ?? $this->signedOnly);
-
+        $this->initSignedOnly();
         $this->initRoutes();
+    }
+
+    /**
+     * @throws WebToPay_Exception_Configuration
+     */
+    private function initSignedOnly(): void
+    {
+        if (array_key_exists('signed_only', $this->customParams)) {
+            throw new WebToPay_Exception_Configuration('WebToPay_Factory expects the "signedOnly" option, not "signed_only"');
+        }
+        if (!array_key_exists(self::PARAM_SIGNED_ONLY, $this->customParams)) {
+            return;
+        }
+        if (!is_bool($this->customParams[self::PARAM_SIGNED_ONLY])) {
+            throw new WebToPay_Exception_Configuration('The "signedOnly" option must be true or false');
+        }
+
+        $this->signedOnly = $this->customParams[self::PARAM_SIGNED_ONLY];
     }
 
     protected function initRoutes(): void

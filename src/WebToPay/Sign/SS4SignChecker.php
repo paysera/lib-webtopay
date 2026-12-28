@@ -79,12 +79,15 @@ class WebToPay_Sign_SS4SignChecker implements WebToPay_Sign_SignCheckerInterface
     public static function decodeSignature(array $request, WebToPay_Util $util): string
     {
         foreach (['data', 'ss4', 'ss4_kid'] as $field) {
-            if (!isset($request[$field])) {
+            if (!isset($request[$field]) || ($field !== 'data' && $request[$field] === '')) {
                 $message = 'Missing callback field: ' . $field;
                 if ($field === 'ss4') {
                     $message .= '. Read Callback signatures in the README before changing Used documentation version to 4.0.';
                 }
-                throw new WebToPay_Exception_Callback($message);
+                throw new WebToPay_Exception_Callback(
+                    $message,
+                    $field === 'data' ? 0 : WebToPayException::E_MISSING_SIGNATURE
+                );
             }
             if (!is_string($request[$field]) || $request[$field] === '') {
                 throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);

@@ -232,6 +232,9 @@ class WebToPay
         ) {
             throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
         }
+        if ($signedOnly) {
+            WebToPay_CallbackValidator::requirePayseraSignature($query);
+        }
         $factory = new WebToPay_Factory(
             [
                 WebToPay_Config::PARAM_PROJECT_ID => $projectId,
