@@ -57,11 +57,11 @@ For encrypted callbacks, omit the signature fields. The library treats `null` an
 
 The `signedOnly` option is on by default. The library then refuses a callback without `ss4` and `ss4_kid` with code `E_MISSING_SIGNATURE`. To accept encrypted callbacks too, pass `false` as the fourth argument of `WebToPay::validateAndParseData()` or set `WebToPay_Config::PARAM_SIGNED_ONLY => false` in the `WebToPay_Factory` configuration.
 
-- **Set it everywhere.** Set the option on every call and every factory that handles callbacks or `accepturl` return data, refund workers included. It is not a project-wide setting.
+- **Set it everywhere.** Set the option on every call and every factory that handles callbacks or `accepturl` return data, refund workers included. It is not a project-wide setting. If you queue callbacks, first process the encrypted ones that are still in the queue. The option refuses them on every retry.
 - **Use a literal boolean.** The factory refuses any other type. Convert text settings yourself: PHP can turn `'false'` into `true` and `''` into `false` before the library sees the value.
 - **Older copies ignore the option.** If another plugin loads an older `WebToPay.php` first, that version accepts encrypted callbacks and ignores the option without an error. Version 3.2.0 knows the option but leaves it off by default. Check `defined('WebToPay_Config::PARAM_SIGNED_ONLY')` and pass `true` explicitly.
 - **Keep callback URLs private.** Signed data is not confidential. `data` is only base64-encoded, so anyone who can read the query string can read the payment and buyer fields. Keep the query strings of the callback and `accepturl` endpoints out of access logs.
-- **Custom code.** With the option on, the validator requires `ss4` and `ss4_kid`, ignores `ss1`, and refuses `WebToPay_Sign_SS1SignChecker`. If you supply your own checker, it must verify Paysera's public key signature. A factory subclass that overrides `getCallbackValidator()` must pass `isSignedOnly()` to the validator.
+- **Custom code.** With the option on, the validator requires `ss4` and `ss4_kid`, ignores `ss1`, and refuses `WebToPay_Sign_SS1SignChecker`. If you supply your own checker, it must verify Paysera's public key signature. A factory subclass that overrides `getCallbackValidator()` must pass `isSignedOnly()` to the validator. A `WebToPay` subclass that overrides `validateAndParseData()` must add the parameter `bool $signedOnly = true` and pass it to the parent. Without the parameter, PHP 8 stops with a fatal error when it loads the class.
 
 *Send data encrypted* belongs to the project, so changing it affects every shop, worker, and refund endpoint on the project ID. If it is on, switch in this order:
 
