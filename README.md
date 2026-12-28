@@ -105,7 +105,18 @@ While Paysera still sends legacy signatures, signed callbacks for requests from 
 
 Use the [production key list](https://www.paysera.com/download/callback-signing-keys.json) for both test and live Checkout Classic payments. Paysera rebuilds and signs each signed callback on retry with the sender's current key. During rotation, the next public key is listed before use and the previous one stays listed during the transition.
 
-Call `getCallbackValidator()` for each callback. Each call reads the list again. To refuse an unsigned callback before that download, call `WebToPay_CallbackValidator::requirePayseraSignature($_GET)` first. `WebToPay::validateAndParseData()` does this for you. A validator you keep between calls still has its original keys. An empty or unusable list stops validation, even for an encrypted callback. A malformed or duplicate key cannot be used, but other valid key IDs still work. There is no fallback to `public.key`.
+The library loads the list when it checks a signature. It refuses a callback without signature fields before it loads the list. If `signedOnly` is off, `getCallbackValidator()` loads the list at once, and an empty or unusable list stops validation even for an encrypted callback. A validator that you keep between calls downloads the list again after 5 minutes. A malformed or duplicate key cannot be used, but other valid key IDs still work. There is no fallback to `public.key`.
+
+To reuse the key list between callbacks, set `keyCacheDirectory` in the `WebToPay_Factory` configuration or the `KEY_CACHE_DIRECTORY` environment variable. By default the library saves nothing.
+
+```php
+$factory = new WebToPay_Factory(['projectId' => $projectId, 'password' => $password, 'keyCacheDirectory' => '/srv/shop/var/paysera-keys']);
+```
+
+- Create the directory outside the web root. Only the user that runs your shop may have write access. Never use a shared temporary directory such as `/tmp`.
+- The library uses a saved key list for at most 5 minutes, then downloads it again. A withdrawn key can therefore stay valid for up to 5 minutes.
+- An unknown key ID makes the library download the list again early. It starts at most one download every 30 seconds. It can refuse callbacks while a download is still running, and for up to 30 seconds after a failed one. Paysera sends them again later.
+- If the library cannot write to the directory or lock a file there, it raises `WebToPay_Exception_Configuration`.
 
 Catch `WebToPayException`. If validation or processing fails, do not return `OK`. Log the error class and code privately. Keep passwords, callback data, signatures, full exception text, and stack traces out of logs and public responses.
 

@@ -285,6 +285,57 @@ class WebToPay_WebClientTest extends TestCase
         }
     }
 
+    public function testKeyDownloadStopsInsideATlsRecord(): void
+    {
+        [$server, $socket] = $this->connectToAServerThatStopsInsideATlsRecord();
+        $startedAt = hrtime(true);
+        try {
+            $this->clientWithSocket($socket)->getKeyMaterial('https://example.com/keys');
+            $this->fail('An unfinished download was accepted');
+        } catch (WebToPayException $exception) {
+            $this->assertSame('HTTP request timed out (example.com)', $exception->getMessage());
+            $this->assertLessThan(4, (hrtime(true) - $startedAt) / 1e9);
+        } finally {
+            proc_terminate($server);
+            proc_close($server);
+        }
+    }
+
+    private function connectToAServerThatStopsInsideATlsRecord(): array
+    {
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+        $certificate = openssl_csr_sign(openssl_csr_new(['commonName' => 'localhost'], $key), null, $key, 1);
+        openssl_x509_export($certificate, $certificatePem);
+        openssl_pkey_export($key, $keyPem);
+        $file = tempnam(sys_get_temp_dir(), 'webtopay-tls-');
+        file_put_contents($file, $certificatePem . $keyPem);
+        $script = <<<'PHP'
+            $context = stream_context_create(['ssl' => ['local_cert' => $argv[1]]]);
+            $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $context);
+            echo stream_socket_get_name($server, false), "\n";
+            $known = array_map('readlink', array_filter(glob('/proc/self/fd/*'), 'is_link'));
+            $connection = stream_socket_accept($server, 10);
+            foreach (array_filter(glob('/proc/self/fd/*'), 'is_link') as $link) {
+                if (strpos(readlink($link), 'socket:') === 0 && !in_array(readlink($link), $known, true)) {
+                    $raw = fopen('php://fd/' . basename($link), 'wb');
+                }
+            }
+            stream_socket_enable_crypto($connection, true, STREAM_CRYPTO_METHOD_TLS_SERVER);
+            fread($connection, 8192);
+            fwrite($connection, "HTTP/1.1 200 OK\r\n\r\n");
+            fwrite($raw, "\x17\x03\x03\x01\x00part");
+            sleep(5);
+            PHP;
+        $server = proc_open([PHP_BINARY, '-r', $script, $file], [1 => ['pipe', 'w']], $pipes);
+        $address = trim(fgets($pipes[1]));
+        $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+        $socket = stream_socket_client('ssl://' . $address, $errno, $errstr, 10, STREAM_CLIENT_CONNECT, $context);
+        unlink($file);
+        $this->assertTrue(is_resource($socket));
+
+        return [$server, $socket];
+    }
+
     private function clientWithSocket($socket, int $connectDelay = 0): WebToPay_WebClient
     {
         return new class ($socket, $connectDelay) extends WebToPay_WebClient {

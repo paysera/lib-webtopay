@@ -11,7 +11,7 @@ Version 4.0.0 - unreleased
 - Legacy signatures can stop before the planned 30 June 2027 cutoff. While enabled, signed requests from 1.6 get ss1 and ss2 on callbacks, plus ss3 from 1.9. Keep an ss4 handler if you roll back the shop. Lowering the setting alone cannot guarantee legacy delivery.
 - Refunds (status 5) use the same signature rules as payments. Record the refund separately. Only status 1 confirms payment.
 - Fixed `src/includes.php`. The payment method cache keeps only the last populated list by URL. A null currency defaults to EUR. Invalid payment XML now raises `E_SERVICE` instead of code 0 and the message includes the URL.
-- `WebToPay_Factory` no longer has the protected `$signer` and `$callbackValidator` properties. Override `getSigner()` to supply a checker. Call `getCallbackValidator()` for each callback. It returns a new validator with the current keys. Reusing an old validator keeps the old list. Switching environments resets dependent services. Set `callbackSigningKeys` for custom routes. The legacy `publicKey` route no longer supplies callback keys.
+- `WebToPay_Factory` no longer has the protected `$signer` and `$callbackValidator` properties. Override `getSigner()` to supply a checker. The library loads the key list when it checks a signature, so key list errors come from `validateAndParseData()`. If `signedOnly` is off, they still come from `getCallbackValidator()`. A reused validator downloads the list again after 5 minutes. Switching environments resets dependent services. Set `callbackSigningKeys` for custom routes. The legacy `publicKey` route no longer supplies callback keys.
 - `WebToPay_WebClient::request()` is now private. Override `get()` for ordinary requests or `getKeyMaterial()` for keys. `openSocket()` and `getContentFromSocket()` remain protected. The connection and `Host` header now use the configured port. The client refuses a response with an incorrect `Content-Length`.
 - `getKeyMaterial()` requires HTTPS and HTTP 200. Its time budgets are 5 seconds to connect and 10 seconds total. Payment method and SMS requests through `get()` allow 30 seconds to connect and 60 seconds total. DNS lookup can exceed the connection timeout and TLS setup can add time. An SMS timeout leaves delivery uncertain. Check delivery before retrying.
 - Transport errors now raise `E_SERVICE`. An unknown signing key ID raises `E_UNKNOWN_KEY_ID`. A callback without `ss4` or `ss4_kid` raises `E_MISSING_SIGNATURE`.
@@ -20,6 +20,10 @@ Version 4.0.0 - unreleased
 - The client stops reading once the complete `Content-Length` arrives. Connection errors include TLS diagnostics. SMS logs now show the ID, error code, and failure category. They omit message text and server responses.
 - Directly constructed validators require a nonempty project password and `false` as the fifth argument to decrypt callbacks. PHP 8.2 and later hide payment request arrays in exception traces from the static request methods.
 - A failed download or a remote list without usable keys raises `WebToPayException::E_SERVICE`. An empty list never enables legacy signatures. Invalid or duplicate entries do not prevent verification with another valid key.
+
+**New option**
+
+- Reuse the key list between callbacks: set `keyCacheDirectory` in the `WebToPay_Factory` configuration or the `KEY_CACHE_DIRECTORY` environment variable. It is off by default. See [Keys and errors](README.md#keys-and-errors).
 
 ### Release order for maintainers
 
