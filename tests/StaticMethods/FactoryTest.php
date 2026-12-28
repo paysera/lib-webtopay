@@ -185,4 +185,16 @@ class StaticMethods_FactoryCase extends AbstractTestCase
         $this->expectExceptionMessage('You have to provide project password if OpenSSL is unavailable');
         $this->factoryWithoutPasswordInConfiguration->getCallbackValidator();
     }
+
+    public function testSignedOnlyRequiresOpenSsl(): void
+    {
+        $functionsMock = Mockery::mock('alias:' . WebToPay_Functions::class);
+        $functionsMock->shouldReceive('function_exists')
+            ->with('openssl_pkey_get_public')
+            ->andReturn(false);
+
+        $this->expectException(WebToPay_Exception_Configuration::class);
+        $this->expectExceptionMessage('The OpenSSL extension is required to accept only callbacks signed by Paysera');
+        (new WebToPay_Factory(['projectId' => 123, 'password' => 'abc', 'signedOnly' => true]))->getCallbackValidator();
+    }
 }

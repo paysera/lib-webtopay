@@ -81,10 +81,11 @@ class WebToPay_Factory
      */
     public function useSandbox(bool $enableSandbox): self
     {
-        if ($enableSandbox) {
-            $this->environment = WebToPay_Config::SANDBOX;
-        } else {
-            $this->environment = WebToPay_Config::PRODUCTION;
+        $environment = $enableSandbox ? WebToPay_Config::SANDBOX : WebToPay_Config::PRODUCTION;
+        if ($this->environment !== $environment) {
+            $this->environment = $environment;
+            $this->signer = null;
+            $this->callbackValidator = null;
         }
 
         $this->configuration->switchEnvironment($this->environment);
@@ -109,7 +110,8 @@ class WebToPay_Factory
                 $this->configuration->getProjectId(),
                 $this->getSigner(),
                 $this->getUtil(),
-                $this->configuration->getPassword()
+                $this->configuration->getPassword(),
+                $this->configuration->isSignedOnly()
             );
         }
 
@@ -213,6 +215,11 @@ class WebToPay_Factory
                 }
                 $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
             } else {
+                if ($this->configuration->isSignedOnly()) {
+                    throw new WebToPay_Exception_Configuration(
+                        'The OpenSSL extension is required to accept only callbacks signed by Paysera'
+                    );
+                }
                 if ($this->configuration->getPassword() === null) {
                     throw new WebToPay_Exception_Configuration(
                         'You have to provide project password if OpenSSL is unavailable'

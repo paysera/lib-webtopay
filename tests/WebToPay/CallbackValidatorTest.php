@@ -47,7 +47,7 @@ class WebToPay_CallbackValidatorTest extends TestCase
         yield 'ss1' => [
             'request' => [
                 'data' => 'abcdef',
-                'ss2' => 'zxcvb',
+                'ss1' => 'zxcvb',
             ],
         ];
 

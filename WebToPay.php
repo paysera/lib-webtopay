@@ -26,7 +26,7 @@ declare(strict_types=1);
  * @package    WebToPay
  * @author     EVP International
  * @license    http://www.gnu.org/licenses/lgpl.html
- * @version    3.1.5
+ * @version    3.2.0
  * @link       http://www.webtopay.com/
  */
 
@@ -38,7 +38,7 @@ class WebToPay
     /**
      * WebToPay Library version.
      */
-    public const VERSION = '3.1.8';
+    public const VERSION = '3.2.0';
 
     /**
      * Server URL where all requests should go.
@@ -209,6 +209,7 @@ class WebToPay
      * @param array<string, string> $query usually $_GET
      * @param int|null $projectId
      * @param string|null $password
+     * @param bool $signedOnly
      *
      * @return array<string, string>
      *
@@ -216,12 +217,20 @@ class WebToPay
      * @throws WebToPay_Exception_Callback
      * @throws WebToPay_Exception_Configuration
      */
-    public static function validateAndParseData(array $query, ?int $projectId, ?string $password): array
-    {
+    public static function validateAndParseData(
+        array $query,
+        ?int $projectId,
+        ?string $password,
+        bool $signedOnly = false
+    ): array {
+        if ($signedOnly) {
+            WebToPay_CallbackValidator::requirePayseraSignature($query);
+        }
         $factory = new WebToPay_Factory(
             [
                 WebToPay_Config::PARAM_PROJECT_ID => $projectId,
                 WebToPay_Config::PARAM_PASSWORD => $password,
+                WebToPay_Config::PARAM_SIGNED_ONLY => $signedOnly,
             ]
         );
         $validator = $factory->getCallbackValidator();
@@ -388,6 +397,8 @@ class WebToPayException extends Exception
      * Deprecated usage errors
      */
     public const E_DEPRECATED_USAGE = 11;
+
+    public const E_MISSING_SIGNATURE = 14;
 
     protected ?string $fieldName = null;
 
@@ -916,6 +927,8 @@ class WebToPay_Config
 
     public const PARAM_ROUTES = 'routes';
 
+    public const PARAM_SIGNED_ONLY = 'signedOnly';
+
     protected const ENV_VAR_PAY_URL = 'PAY_URL';
 
     protected const ENV_VAR_PAYSERA_PAY_URL = 'PAYSERA_PAY_URL';
@@ -963,6 +976,8 @@ class WebToPay_Config
 
     protected ?string $password = null;
 
+    protected bool $signedOnly = false;
+
     /**
      * Server URL where all requests should go.
      */
@@ -1002,6 +1017,11 @@ class WebToPay_Config
         return $this->password;
     }
 
+    public function isSignedOnly(): bool
+    {
+        return $this->signedOnly;
+    }
+
     public function getPayUrl(): string
     {
         return $this->payUrl;
@@ -1034,7 +1054,26 @@ class WebToPay_Config
             $this->initProperty($targetProperty, $envName);
         }
 
+        $this->initSignedOnly();
         $this->initRoutes();
+    }
+
+    /**
+     * @throws WebToPay_Exception_Configuration
+     */
+    private function initSignedOnly(): void
+    {
+        if (array_key_exists('signed_only', $this->customParams)) {
+            throw new WebToPay_Exception_Configuration('WebToPay_Factory expects the "signedOnly" option, not "signed_only"');
+        }
+        if (!array_key_exists(self::PARAM_SIGNED_ONLY, $this->customParams)) {
+            return;
+        }
+        if (!is_bool($this->customParams[self::PARAM_SIGNED_ONLY])) {
+            throw new WebToPay_Exception_Configuration('The "signedOnly" option must be true or false');
+        }
+
+        $this->signedOnly = $this->customParams[self::PARAM_SIGNED_ONLY];
     }
 
     protected function initRoutes(): void
@@ -1563,10 +1602,11 @@ class WebToPay_Factory
      */
     public function useSandbox(bool $enableSandbox): self
     {
-        if ($enableSandbox) {
-            $this->environment = WebToPay_Config::SANDBOX;
-        } else {
-            $this->environment = WebToPay_Config::PRODUCTION;
+        $environment = $enableSandbox ? WebToPay_Config::SANDBOX : WebToPay_Config::PRODUCTION;
+        if ($this->environment !== $environment) {
+            $this->environment = $environment;
+            $this->signer = null;
+            $this->callbackValidator = null;
         }
 
         $this->configuration->switchEnvironment($this->environment);
@@ -1591,7 +1631,8 @@ class WebToPay_Factory
                 $this->configuration->getProjectId(),
                 $this->getSigner(),
                 $this->getUtil(),
-                $this->configuration->getPassword()
+                $this->configuration->getPassword(),
+                $this->configuration->isSignedOnly()
             );
         }
 
@@ -1695,6 +1736,11 @@ class WebToPay_Factory
                 }
                 $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
             } else {
+                if ($this->configuration->isSignedOnly()) {
+                    throw new WebToPay_Exception_Configuration(
+                        'The OpenSSL extension is required to accept only callbacks signed by Paysera'
+                    );
+                }
                 if ($this->configuration->getPassword() === null) {
                     throw new WebToPay_Exception_Configuration(
                         'You have to provide project password if OpenSSL is unavailable'
@@ -2367,6 +2413,20 @@ class WebToPay_Sign_SSOpenSslSignChecker implements WebToPay_Sign_SignCheckerInt
     }
 
     /**
+     * @param array<string, mixed> $request
+     */
+    public static function findSignatureField(array $request): ?string
+    {
+        foreach (['ss3', 'ss2'] as $field) {
+            if (is_string($request[$field] ?? null) && $request[$field] !== '') {
+                return $field;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Checks signature
      *
      * @param array<string, mixed> $request
@@ -2377,15 +2437,11 @@ class WebToPay_Sign_SSOpenSslSignChecker implements WebToPay_Sign_SignCheckerInt
      */
     public function checkSign(array $request): bool
     {
-        $signTypeKeysAvailable = array_intersect(
-            array_keys(self::SIGN_TYPE_TO_HASH_ALGO_MAP),
-            array_keys($request)
-        );
-        if (!isset($request['data']) || count($signTypeKeysAvailable) === 0) {
+        $signTypeKey = self::findSignatureField($request);
+        if (!isset($request['data']) || $signTypeKey === null) {
             throw new WebToPay_Exception_Callback('Not enough parameters in callback. Possible version mismatch');
         }
 
-        $signTypeKey = end($signTypeKeysAvailable);
         $ssValue = $this->util->decodeSafeUrlBase64($request[$signTypeKey]);
         $ok = openssl_verify(
             $request['data'],
@@ -2644,6 +2700,8 @@ class WebToPay_CallbackValidator
 
     protected ?string $password;
 
+    protected bool $signedOnly = false;
+
     /**
      * Constructs object
      *
@@ -2651,17 +2709,36 @@ class WebToPay_CallbackValidator
      * @param WebToPay_Sign_SignCheckerInterface $signer
      * @param WebToPay_Util $util
      * @param string|null $password
+     * @param bool $signedOnly
      */
     public function __construct(
         int $projectId,
         WebToPay_Sign_SignCheckerInterface $signer,
         WebToPay_Util $util,
-        ?string $password = null
+        ?string $password = null,
+        bool $signedOnly = false
     ) {
         $this->signer = $signer;
         $this->util = $util;
         $this->projectId = $projectId;
         $this->password = $password;
+        $this->signedOnly = $signedOnly;
+    }
+
+    /**
+     * @param array<string, mixed> $requestData
+     *
+     * @throws WebToPay_Exception_Callback
+     */
+    public static function requirePayseraSignature(array $requestData): void
+    {
+        if (WebToPay_Sign_SSOpenSslSignChecker::findSignatureField($requestData) === null) {
+            throw new WebToPay_Exception_Callback(
+                'Only callbacks signed by Paysera are accepted. Forward ss2 and ss3, or turn off "Send data encrypted" '
+                . 'in the Paysera project settings',
+                WebToPayException::E_MISSING_SIGNATURE
+            );
+        }
     }
 
     /**
@@ -2682,6 +2759,12 @@ class WebToPay_CallbackValidator
         }
 
         $data = $requestData['data'];
+
+        if ($this->signedOnly) {
+            self::requirePayseraSignature($requestData);
+            $this->refusePasswordSigner();
+            unset($requestData['ss1']);
+        }
 
         if (isset($requestData['ss1']) || isset($requestData['ss2']) || isset($requestData['ss3'])) {
             if (!$this->signer->checkSign($requestData)) {
@@ -2734,6 +2817,18 @@ class WebToPay_CallbackValidator
         }
 
         return $request;
+    }
+
+    /**
+     * @throws WebToPay_Exception_Configuration
+     */
+    private function refusePasswordSigner(): void
+    {
+        if ($this->signer instanceof WebToPay_Sign_SS1SignChecker) {
+            throw new WebToPay_Exception_Configuration(
+                'The ss1 sign checker relies on the project password and cannot prove that Paysera signed the callback'
+            );
+        }
     }
 
     /**
