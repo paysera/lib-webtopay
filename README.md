@@ -30,23 +30,23 @@ require_once('libwebtopay/src/includes.php');
 Another way to install library is using composer:
 ```
 // to install the latest version
-"composer require webtopay/libwebtopay
+composer require webtopay/libwebtopay
 
 // to install the old 1.x version (security fixes go into the latest 3.x release)
-"composer require webtopay/libwebtopay "^1.6"
+composer require webtopay/libwebtopay "^1.6"
 
 // to install the old 2.x version with the new interface (security fixes go into the latest 3.x release)
-"composer require webtopay/libwebtopay "^2.0"
+composer require webtopay/libwebtopay "^2.0"
 
 // to install version that can accept only callbacks signed by Paysera
-"composer require webtopay/libwebtopay "^3.2"
+composer require webtopay/libwebtopay "^3.2"
 ```
 
 And then:
 ```php
 <?php
 
-use WebToPay;
+require_once __DIR__ . '/vendor/autoload.php';
 ```
 
 Pay attention that the ^3.0 version has the same interface as the ^2.0 but newest one is brought up to 
@@ -63,8 +63,8 @@ Anyone who knows the project password can create an encrypted callback. With thi
 
 1. Make sure that every handler passes `data` and the received `ss2` and `ss3` to the library. Passing the whole query is the easiest way.
 2. Turn off *Send data encrypted* in the Paysera project settings. Paysera builds every delivery attempt, retries included, with the project's current encryption setting.
-3. Verify a signed callback on every integration.
-4. Turn the option on in every place that handles callbacks or `accepturl` return data:
+3. Verify a signed callback on every integration. If you queue callbacks, first process the encrypted ones that are still in the queue. The option refuses them on every retry.
+4. Turn the option on in every place that handles callbacks or `accepturl` return data. The examples use `$_GET`. If the project sends callbacks by POST, pass `$_POST` instead:
 
 ```php
 $data = WebToPay::validateAndParseData($_GET, $projectId, $password, true);
@@ -87,7 +87,7 @@ To go back, first turn the option off on every integration. Then you can turn *S
 - **Use a literal boolean.** The factory refuses any other type. Convert text settings yourself: PHP can turn `'false'` into `true` and `''` into `false` before the library sees the value.
 - **Keep callback URLs private.** Signed data is not confidential. `data` is only base64-encoded, so anyone who can read the query string can read the payment and buyer fields. Keep the query strings of the callback and `accepturl` endpoints out of access logs.
 - **Key download.** `WebToPay::validateAndParseData()` refuses an unsigned callback before it downloads the public key. `getCallbackValidator()` downloads the key first. To avoid that, call `WebToPay_CallbackValidator::requirePayseraSignature($_GET)` before it.
-- **Custom code.** With the option on, the validator ignores `ss1` and refuses `WebToPay_Sign_SS1SignChecker`. If you supply your own checker, it must verify Paysera's public key signature. A factory subclass that overrides `getCallbackValidator()` and a validator subclass with its own constructor must pass `isSignedOnly()` on. A `WebToPay_Config` subclass that overrides `initConfig()` must call the parent method. Otherwise encrypted callbacks are still accepted.
+- **Custom code.** With the option on, the validator ignores `ss1` and refuses `WebToPay_Sign_SS1SignChecker`. If you supply your own checker, it must verify Paysera's public key signature. A factory subclass that overrides `getCallbackValidator()` and a validator subclass with its own constructor must pass `isSignedOnly()` on. A `WebToPay_Config` subclass that overrides `initConfig()` must call the parent method. A `WebToPay` subclass that overrides `validateAndParseData()` must add the parameter `bool $signedOnly = false` and pass it to the parent. Without the parameter, PHP 8 stops with a fatal error when it loads the class, even with the option off. If custom code does not pass the option on, encrypted callbacks are still accepted.
 
 Testing
 =======
