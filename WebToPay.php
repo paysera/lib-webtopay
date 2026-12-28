@@ -896,10 +896,28 @@ class WebToPay_Factory {
             return $this->createSignerFromSavedKeyList($savedKeyListFile);
         }
 
-        return WebToPay_Sign_SS4SignChecker::createFromKeyList(
-            $this->getWebClient()->getKeyMaterial($this->getCallbackSigningKeysUrl()),
-            $this->getUtil()
+        $signer = new WebToPay_Sign_DownloadedKeySignChecker(
+            $this->getWebClient(),
+            $this->getCallbackSigningKeysUrl(),
+            $this->getUtil(),
+            $this->createKeyCache()
         );
+        if (!$this->isSignedOnly()) {
+            $signer->loadKey();
+        }
+
+        return $signer;
+    }
+
+    /**
+     * @return WebToPay_KeyCache|null
+     */
+    private function createKeyCache() {
+        $directory = isset($this->configuration['keyCacheDirectory'])
+            ? (string) $this->configuration['keyCacheDirectory']
+            : '';
+
+        return $directory === '' ? null : new WebToPay_KeyCache($directory);
     }
 
     /**
@@ -3341,4 +3359,336 @@ class WebToPay_WebClient {
 }
 
 class WebToPay_WebClient_TransientException extends WebToPayException {
+}
+
+class WebToPay_Sign_DownloadedKeySignChecker implements WebToPay_Sign_SignCheckerInterface {
+
+    /**
+     * @var WebToPay_WebClient
+     */
+    private $webClient;
+
+    /**
+     * @var string
+     */
+    private $uri;
+
+    /**
+     * @var WebToPay_Util
+     */
+    private $util;
+
+    /**
+     * @var WebToPay_KeyCache|null
+     */
+    private $cache;
+
+    /**
+     * @var string|null
+     */
+    private $downloadedKey;
+
+    /**
+     * @var integer
+     */
+    private $downloadedAt = 0;
+
+    /**
+     * @param WebToPay_WebClient $webClient
+     * @param string $uri
+     * @param WebToPay_Util $util
+     * @param WebToPay_KeyCache|null $cache
+     */
+    public function __construct($webClient, $uri, WebToPay_Util $util, $cache = null) {
+        $this->webClient = $webClient;
+        $this->uri = $uri;
+        $this->util = $util;
+        $this->cache = $cache;
+    }
+
+    /**
+     * @return string
+     *
+     * @throws WebToPayException
+     */
+    public function loadKey() {
+        return $this->cache === null ? $this->loadIntoMemory() : $this->loadThroughCache();
+    }
+
+    public function checkSign(array $request) {
+        if (WebToPay_Sign_SS4SignChecker::decodeSignature($request) === false) {
+            return false;
+        }
+
+        $key = $this->loadKey();
+        try {
+            return $this->createChecker($key)->checkSign($request);
+        } catch (WebToPayException $exception) {
+            if ($this->cache === null) {
+                throw $exception;
+            }
+            $newKey = $this->cache->refresh($this->uri, $key, $this->createDownload());
+            if ($newKey === null) {
+                throw $exception;
+            }
+
+            return $this->createChecker($newKey)->checkSign($request);
+        }
+    }
+
+    /**
+     * @return string
+     */
+    private function loadIntoMemory() {
+        $age = time() - $this->downloadedAt;
+        if ($this->downloadedKey === null || $age < 0 || $age >= WebToPay_KeyCache::LIFETIME) {
+            $startedAt = time();
+            $this->downloadedKey = null;
+            $this->downloadedKey = $this->download();
+            $this->downloadedAt = $startedAt;
+        }
+
+        return $this->downloadedKey;
+    }
+
+    /**
+     * @return string
+     */
+    private function loadThroughCache() {
+        $key = $this->cache->read($this->uri);
+        if ($key === null || !$this->isUsable($key)) {
+            $key = $this->cache->refresh($this->uri, $key, $this->createDownload());
+        }
+        if ($key === null) {
+            throw new WebToPayException(
+                'No current callback signing key. The last download failed or is still running.',
+                WebToPayException::E_SERVICE
+            );
+        }
+
+        return $key;
+    }
+
+    /**
+     * @return Closure
+     */
+    private function createDownload() {
+        return function () {
+            return $this->download();
+        };
+    }
+
+    /**
+     * @return string
+     */
+    private function download() {
+        $keyList = $this->webClient->getKeyMaterial($this->uri);
+        $this->createChecker($keyList);
+
+        return $keyList;
+    }
+
+    /**
+     * @param string $keyList
+     *
+     * @return boolean
+     */
+    private function isUsable($keyList) {
+        try {
+            $this->createChecker($keyList);
+        } catch (WebToPayException $exception) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param string $keyList
+     *
+     * @return WebToPay_Sign_SS4SignChecker
+     */
+    private function createChecker($keyList) {
+        return WebToPay_Sign_SS4SignChecker::createFromKeyList($keyList, $this->util);
+    }
+}
+
+class WebToPay_KeyCache {
+
+    const LIFETIME = 300;
+
+    const REFRESH_INTERVAL = 30;
+
+    const LOCK_WAIT = 2;
+
+    const LOCK_POLL_MICROSECONDS = 50000;
+
+    /**
+     * @var string
+     */
+    private $directory;
+
+    /**
+     * @param string $directory
+     */
+    public function __construct($directory) {
+        $this->directory = $directory;
+    }
+
+    /**
+     * @param string $uri
+     *
+     * @return string|null
+     */
+    public function read($uri) {
+        $file = $this->getFile($uri);
+        $content = is_file($file) ? @file_get_contents($file) : false;
+        list($savedAt, $key) = explode("\n", (string) $content, 2) + array('', '');
+
+        return $key !== '' && $this->isWithin($savedAt, self::LIFETIME) ? $key : null;
+    }
+
+    /**
+     * @param string $uri
+     * @param string|null $rejectedKey
+     * @param Closure $download
+     *
+     * @return string|null
+     *
+     * @throws WebToPayException
+     */
+    public function refresh($uri, $rejectedKey, Closure $download) {
+        $lock = $this->openLock($uri);
+        try {
+            $key = $this->acquire($lock, $rejectedKey === null ? self::LOCK_WAIT : 0)
+                ? $this->refreshLocked($lock, $uri, $rejectedKey, $download)
+                : null;
+        } catch (Exception $exception) {
+            fclose($lock);
+            throw $exception;
+        } catch (Throwable $error) {
+            fclose($lock);
+            throw $error;
+        }
+        fclose($lock);
+
+        return $key;
+    }
+
+    /**
+     * @param resource $lock
+     * @param string $uri
+     * @param string|null $rejectedKey
+     * @param Closure $download
+     *
+     * @return string|null
+     */
+    private function refreshLocked($lock, $uri, $rejectedKey, Closure $download) {
+        $key = $this->read($uri);
+        if ($key !== null && $key !== $rejectedKey) {
+            return $key;
+        }
+        if ($this->isWithin((string) stream_get_contents($lock), self::REFRESH_INTERVAL)) {
+            return null;
+        }
+
+        $startedAt = (string) time();
+        $this->recordAttempt($lock, $startedAt);
+        $key = $download();
+        $this->save($uri, $startedAt . "\n" . $key);
+
+        return $key;
+    }
+
+    /**
+     * @param string $uri
+     *
+     * @return resource
+     */
+    private function openLock($uri) {
+        $lock = is_dir($this->directory) ? @fopen($this->getFile($uri) . '.lock', 'c+b') : false;
+        if ($lock === false) {
+            throw $this->createStorageException();
+        }
+
+        return $lock;
+    }
+
+    /**
+     * @param resource $lock
+     * @param integer $wait
+     *
+     * @return boolean
+     */
+    private function acquire($lock, $wait) {
+        $deadline = microtime(true) + $wait;
+        while (!flock($lock, LOCK_EX | LOCK_NB, $wouldBlock)) {
+            if (microtime(true) >= $deadline) {
+                if ($wait > 0 && !$wouldBlock) {
+                    throw $this->createStorageException();
+                }
+
+                return false;
+            }
+            usleep(self::LOCK_POLL_MICROSECONDS);
+        }
+
+        return true;
+    }
+
+    /**
+     * @param resource $lock
+     * @param string $startedAt
+     */
+    private function recordAttempt($lock, $startedAt) {
+        $recorded = ftruncate($lock, 0)
+            && rewind($lock)
+            && @fwrite($lock, $startedAt) === strlen($startedAt)
+            && fflush($lock);
+        if (!$recorded) {
+            throw $this->createStorageException();
+        }
+    }
+
+    /**
+     * @param string $uri
+     * @param string $content
+     */
+    private function save($uri, $content) {
+        $file = $this->getFile($uri);
+        $temporaryFile = $file . '.tmp';
+        if (@file_put_contents($temporaryFile, $content) !== strlen($content)
+            || !@rename($temporaryFile, $file)
+        ) {
+            throw $this->createStorageException();
+        }
+    }
+
+    /**
+     * @param string $uri
+     *
+     * @return string
+     */
+    private function getFile($uri) {
+        return $this->directory . '/signing-key-' . hash('sha256', $uri) . '.cache';
+    }
+
+    /**
+     * @param string $timestamp
+     * @param integer $seconds
+     *
+     * @return boolean
+     */
+    private function isWithin($timestamp, $seconds) {
+        $age = time() - (int) $timestamp;
+
+        return $age >= 0 && $age < $seconds;
+    }
+
+    /**
+     * @return WebToPay_Exception_Configuration
+     */
+    private function createStorageException() {
+        return new WebToPay_Exception_Configuration('Cannot write to the key cache directory');
+    }
 }
