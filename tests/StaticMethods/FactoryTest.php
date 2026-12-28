@@ -49,7 +49,7 @@ class StaticMethods_FactoryCase extends AbstractTestCase
         $reflectionProperty->setAccessible(true);
 
         $this->assertInstanceOf(
-            WebToPay_Sign_SSOpenSslSignChecker::class,
+            WebToPay_Sign_DownloadedKeySignChecker::class,
             $reflectionProperty->getValue($validator)
         );
     }
@@ -99,7 +99,7 @@ class StaticMethods_FactoryCase extends AbstractTestCase
 
         $reflectionProperty = (new ReflectionClass($validator))->getProperty('signer');
         $reflectionProperty->setAccessible(true);
-        $this->assertInstanceOf(WebToPay_Sign_SSOpenSslSignChecker::class, $reflectionProperty->getValue($validator));
+        $this->assertInstanceOf(WebToPay_Sign_DownloadedKeySignChecker::class, $reflectionProperty->getValue($validator));
     }
 
     private function createPublicKey(): string

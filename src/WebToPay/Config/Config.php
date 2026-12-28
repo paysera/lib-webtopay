@@ -27,11 +27,15 @@ class WebToPay_Config
 
     public const PARAM_SIGNED_ONLY = 'signedOnly';
 
+    public const PARAM_KEY_CACHE_DIRECTORY = 'keyCacheDirectory';
+
     protected const ENV_VAR_PAY_URL = 'PAY_URL';
 
     protected const ENV_VAR_PAYSERA_PAY_URL = 'PAYSERA_PAY_URL';
 
     protected const ENV_VAR_XML_URL = 'XML_URL';
+
+    protected const ENV_VAR_KEY_CACHE_DIRECTORY = 'KEY_CACHE_DIRECTORY';
 
     protected const PARAMS_TO_ENV_VARS_MAP = [
         self::PARAM_PROJECT_ID => null,
@@ -39,6 +43,7 @@ class WebToPay_Config
         self::PARAM_PAY_URL => self::ENV_VAR_PAY_URL,
         self::PARAM_PAYSERA_PAY_URL => self::ENV_VAR_PAYSERA_PAY_URL,
         self::PARAM_XML_URL => self::ENV_VAR_XML_URL,
+        self::PARAM_KEY_CACHE_DIRECTORY => self::ENV_VAR_KEY_CACHE_DIRECTORY,
     ];
 
     protected const DEFAULT_VALUES = [
@@ -47,6 +52,7 @@ class WebToPay_Config
         self::PARAM_PAY_URL => 'https://bank.paysera.com/pay/',
         self::PARAM_PAYSERA_PAY_URL => 'https://bank.paysera.com/pay/',
         self::PARAM_XML_URL => 'https://www.paysera.com/payment-methods/',
+        self::PARAM_KEY_CACHE_DIRECTORY => null,
     ];
 
     protected const DEFAULT_ROUTES = [
@@ -75,6 +81,8 @@ class WebToPay_Config
     protected ?string $password = null;
 
     protected bool $signedOnly = false;
+
+    protected ?string $keyCacheDirectory = null;
 
     /**
      * Server URL where all requests should go.
@@ -118,6 +126,11 @@ class WebToPay_Config
     public function isSignedOnly(): bool
     {
         return $this->signedOnly;
+    }
+
+    public function getKeyCacheDirectory(): ?string
+    {
+        return $this->keyCacheDirectory;
     }
 
     public function getPayUrl(): string
