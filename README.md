@@ -86,8 +86,23 @@ To go back, first turn the option off on every integration. Then you can turn *S
 - **Plan the move to 4.0.** Paysera plans to stop sending `ss2` and `ss3` by 30 June 2027, possibly earlier. After that, 3.x cannot verify signed callbacks. Move to 4.0.0 once it is released.
 - **Use a literal boolean.** The factory refuses any other type. Convert text settings yourself: PHP can turn `'false'` into `true` and `''` into `false` before the library sees the value.
 - **Keep callback URLs private.** Signed data is not confidential. `data` is only base64-encoded, so anyone who can read the query string can read the payment and buyer fields. Keep the query strings of the callback and `accepturl` endpoints out of access logs.
-- **Key download.** `WebToPay::validateAndParseData()` refuses an unsigned callback before it downloads the public key. `getCallbackValidator()` downloads the key first. To avoid that, call `WebToPay_CallbackValidator::requirePayseraSignature($_GET)` before it.
+- **Key download.** The library refuses an unsigned callback before it downloads the public key.
 - **Custom code.** With the option on, the validator ignores `ss1` and refuses `WebToPay_Sign_SS1SignChecker`. If you supply your own checker, it must verify Paysera's public key signature. A factory subclass that overrides `getCallbackValidator()` and a validator subclass with its own constructor must pass `isSignedOnly()` on. A `WebToPay_Config` subclass that overrides `initConfig()` must call the parent method. A `WebToPay` subclass that overrides `validateAndParseData()` must add the parameter `bool $signedOnly = false` and pass it to the parent. Without the parameter, PHP 8 stops with a fatal error when it loads the class, even with the option off. If custom code does not pass the option on, encrypted callbacks are still accepted.
+
+Keep the public key between callbacks
+=====================================
+
+To reuse the public key between callbacks, set `keyCacheDirectory` in the `WebToPay_Factory` configuration or the `KEY_CACHE_DIRECTORY` environment variable. By default the library saves nothing.
+
+```php
+$factory = new WebToPay_Factory(['projectId' => $projectId, 'password' => $password, 'keyCacheDirectory' => '/srv/shop/var/paysera-keys']);
+```
+
+- Create the directory outside the web root. Only the user that runs your shop may have write access. Never use a shared temporary directory such as `/tmp`.
+- The library uses a saved public key for at most 5 minutes, then downloads it again. A withdrawn key can therefore stay valid for up to 5 minutes.
+- A signature that does not match the saved key makes the library download the key again early. It starts at most one download every 30 seconds. It can refuse callbacks while a download is still running, and for up to 30 seconds after a failed one. Paysera sends them again later.
+- Without this directory, a validator that you keep between calls downloads the key again after 5 minutes.
+- If the library cannot write to the directory or lock a file there, it raises `WebToPay_Exception_Configuration`.
 
 Testing
 =======

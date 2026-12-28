@@ -208,12 +208,16 @@ class WebToPay_Factory
     {
         if ($this->signer === null) {
             if (WebToPay_Functions::function_exists('openssl_pkey_get_public')) {
-                $webClient = $this->getWebClient();
-                $publicKey = $webClient->getKeyMaterial($this->getUrlBuilder()->buildForPublicKey());
-                if (strpos($publicKey, '-----BEGIN ') !== 0 || openssl_pkey_get_public($publicKey) === false) {
-                    throw new WebToPayException('Cannot download public key from WebToPay website');
+                $signer = new WebToPay_Sign_DownloadedKeySignChecker(
+                    $this->getWebClient(),
+                    $this->getUrlBuilder()->buildForPublicKey(),
+                    $this->getUtil(),
+                    $this->createKeyCache()
+                );
+                if (!$this->configuration->isSignedOnly()) {
+                    $signer->loadKey();
                 }
-                $this->signer = new WebToPay_Sign_SSOpenSslSignChecker($publicKey, $this->getUtil());
+                $this->signer = $signer;
             } else {
                 if ($this->configuration->isSignedOnly()) {
                     throw new WebToPay_Exception_Configuration(
@@ -230,6 +234,13 @@ class WebToPay_Factory
         }
 
         return $this->signer;
+    }
+
+    private function createKeyCache(): ?WebToPay_KeyCache
+    {
+        $directory = (string) $this->configuration->getKeyCacheDirectory();
+
+        return $directory === '' ? null : new WebToPay_KeyCache($directory);
     }
 
     /**

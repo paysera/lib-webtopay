@@ -8,6 +8,9 @@ Version 3.2.0 - unreleased
     * The ss2 and ss3 check uses only fields that hold a nonempty string. A missing ss3 passed as `null` no longer causes a TypeError when ss2 is present
     * `WebToPay_Factory::useSandbox()` resets the callback validator and its key when the environment changes
     * Fixed `src/includes.php`, which named a missing file
+    * Added an option to reuse the public key between callbacks: set `keyCacheDirectory` in the `WebToPay_Factory` configuration or the `KEY_CACHE_DIRECTORY` environment variable. It is off by default
+    * The public key is downloaded when a signature is checked. With `signedOnly` a callback without signature fields is refused before the download. Without `signedOnly`, `getCallbackValidator()` still downloads the key at once. A reused validator downloads the key again after 5 minutes
+    * The public key download has 5 seconds to connect and 10 seconds in total. DNS lookup can exceed these limits. Other requests keep their limits
 
 Version 3.1.8 - 2026-12-12
     * Security: download the callback public key only over https. A public key route with the http scheme, with no scheme (`//host/...`) or with no host is refused with WebToPay_Exception_Configuration before any connection is made
