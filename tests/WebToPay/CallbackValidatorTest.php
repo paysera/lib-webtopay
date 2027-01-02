@@ -28,7 +28,8 @@ class WebToPay_CallbackValidatorTest extends TestCase
             123,
             $this->signer,
             $this->util,
-            self::PROJECT_PASSWORD
+            self::PROJECT_PASSWORD,
+            false
         );
     }
 
@@ -71,9 +72,18 @@ class WebToPay_CallbackValidatorTest extends TestCase
 
     public function testDirectValidatorRejectsAnEmptyPasswordBeforeDecryption(): void
     {
-        $validator = new WebToPay_CallbackValidator(123, $this->signer, $this->util, '');
+        $validator = new WebToPay_CallbackValidator(123, $this->signer, $this->util, '', false);
         $this->util->expects($this->never())->method('decryptGCM');
         $this->expectException(WebToPay_Exception_Configuration::class);
+        $validator->validateAndParseData(['data' => 'encoded']);
+    }
+
+    public function testDirectValidatorAcceptsOnlySignedCallbacksByDefault(): void
+    {
+        $validator = new WebToPay_CallbackValidator(123, $this->signer, $this->util, self::PROJECT_PASSWORD);
+        $this->util->expects($this->never())->method('decryptGCM');
+        $this->expectException(WebToPay_Exception_Callback::class);
+        $this->expectExceptionMessage('Only callbacks signed by Paysera are accepted');
         $validator->validateAndParseData(['data' => 'encoded']);
     }
 
@@ -174,7 +184,9 @@ class WebToPay_CallbackValidatorTest extends TestCase
         $validatorWithoutPassword = new WebToPay_CallbackValidator(
             123,
             $this->signer,
-            $this->util
+            $this->util,
+            null,
+            false
         );
 
         $this->expectException(WebToPay_Exception_Configuration::class);

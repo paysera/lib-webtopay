@@ -210,6 +210,7 @@ class WebToPay
      * @param array<string, mixed> $query
      * @param int|null $projectId
      * @param string|null $password
+     * @param bool $signedOnly
      *
      * @return array<string, string>
      *
@@ -221,7 +222,8 @@ class WebToPay
         array $query,
         ?int $projectId,
         #[\SensitiveParameter]
-        ?string $password
+        ?string $password,
+        bool $signedOnly = true
     ): array {
         WebToPay_CallbackValidator::validateRequestFields($query);
         if (
@@ -230,10 +232,14 @@ class WebToPay
         ) {
             throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
         }
+        if ($signedOnly) {
+            WebToPay_CallbackValidator::requirePayseraSignature($query);
+        }
         $factory = new WebToPay_Factory(
             [
                 WebToPay_Config::PARAM_PROJECT_ID => $projectId,
                 WebToPay_Config::PARAM_PASSWORD => $password,
+                WebToPay_Config::PARAM_SIGNED_ONLY => $signedOnly,
             ]
         );
         $validator = $factory->getCallbackValidator();

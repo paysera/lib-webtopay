@@ -117,6 +117,10 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
             $this->fail('Expected a callback error');
         } catch (WebToPay_Exception_Callback $exception) {
             $this->assertSame($expectedMessage, $exception->getMessage());
+            $this->assertSame(
+                strpos($expectedMessage, 'Missing callback field: ss4') === 0,
+                $exception->getCode() === WebToPayException::E_MISSING_SIGNATURE
+            );
         }
     }
 
@@ -140,7 +144,8 @@ class WebToPay_Sign_SS4SignCheckerTest extends TestCase
             ],
             'An empty signature is refused' => [
                 'request' => $legacyOnly + ['ss4' => ''],
-                'expectedMessage' => 'Invalid callback field: ss4',
+                'expectedMessage' => 'Missing callback field: ss4. Read Callback signatures in the README '
+                    . 'before changing Used documentation version to 4.0.',
             ],
             'Empty data is refused' => [
                 'request' => ['data' => ''],

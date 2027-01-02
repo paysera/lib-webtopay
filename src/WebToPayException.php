@@ -66,6 +66,8 @@ class WebToPayException extends Exception
 
     public const E_DECRYPTION = 13;
 
+    public const E_MISSING_SIGNATURE = 14;
+
     protected ?string $fieldName = null;
 
     /**

@@ -25,6 +25,8 @@ class WebToPay_Config
 
     public const PARAM_ROUTES = 'routes';
 
+    public const PARAM_SIGNED_ONLY = 'signedOnly';
+
     protected const ENV_VAR_PAY_URL = 'PAY_URL';
 
     protected const ENV_VAR_PAYSERA_PAY_URL = 'PAYSERA_PAY_URL';
@@ -74,6 +76,8 @@ class WebToPay_Config
 
     protected ?string $password = null;
 
+    protected bool $signedOnly = true;
+
     /**
      * Server URL where all requests should go.
      */
@@ -113,6 +117,11 @@ class WebToPay_Config
         return $this->password;
     }
 
+    public function isSignedOnly(): bool
+    {
+        return $this->signedOnly;
+    }
+
     public function getPayUrl(): string
     {
         return $this->payUrl;
@@ -145,7 +154,26 @@ class WebToPay_Config
             $this->initProperty($targetProperty, $envName);
         }
 
+        $this->initSignedOnly();
         $this->initRoutes();
+    }
+
+    /**
+     * @throws WebToPay_Exception_Configuration
+     */
+    private function initSignedOnly(): void
+    {
+        if (array_key_exists('signed_only', $this->customParams)) {
+            throw new WebToPay_Exception_Configuration('WebToPay_Factory expects the "signedOnly" option, not "signed_only"');
+        }
+        if (!array_key_exists(self::PARAM_SIGNED_ONLY, $this->customParams)) {
+            return;
+        }
+        if (!is_bool($this->customParams[self::PARAM_SIGNED_ONLY])) {
+            throw new WebToPay_Exception_Configuration('The "signedOnly" option must be true or false');
+        }
+
+        $this->signedOnly = $this->customParams[self::PARAM_SIGNED_ONLY];
     }
 
     protected function initRoutes(): void
