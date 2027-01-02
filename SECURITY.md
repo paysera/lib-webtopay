@@ -17,10 +17,17 @@ This policy covers the code in this repository. Report vulnerabilities in Payser
 
 ## Supported versions
 
-Security fixes go into the latest 3.x release. If you use 1.x or 2.x, move to 3.x to get them.
+Security fixes go into the latest stable release. Until 4.0.0 is available, this is the latest 3.x release.
+Version 3.x cannot verify `ss4`. If your project already uses `ss4`, keep an ss4 callback handler in place.
+
+For `ss4` support, use 4.0.0 or later on PHP 7.4 or later. For the older API on PHP 5.4.8 or later,
+use 1.10.0 when available. Follow the [callback migration steps](README.md#switch-a-project-to-ss4)
+before you update.
 
 If you copied `WebToPay.php` or the `src` folder into your project by hand, no package manager updates that copy.
-Replace it with the files of the latest release. `WebToPay::VERSION` shows which version you have.
+Replace it with the files from the release you choose.
+In 4.0.0, `WebToPay::VERSION` identifies the library version. In 1.10.0, use `WebToPay::LIBRARY_VERSION`.
+In that release, `WebToPay::VERSION` identifies the request protocol (4.0.0).
 
 If you can, check whether the latest release has the problem too. Report it in any case, and do not wait until you have
 updated.
