@@ -39,6 +39,9 @@ composer require webtopay/libwebtopay:"^4.0"
 
 Version 4.0.0 requires PHP 7.4 or later with OpenSSL and JSON. For the older API on PHP 5.4.8 or later, use the 1.10.0 line when available.
 
+See [SECURITY.md](SECURITY.md) for the versions that get security fixes and for how to report a vulnerability.
+Version 3.x cannot verify `ss4`. If you roll back to 3.x, keep an [ss4 callback handler](#what-changes-on-a-shared-project) in place.
+
 ## Testing
 
     $ bash run_tests.sh
