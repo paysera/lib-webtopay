@@ -53,12 +53,14 @@ class WebToPay_Config
             WebToPay_Routes::ROUTE_PAYMENT => 'https://bank.paysera.com/pay/',
             WebToPay_Routes::ROUTE_PAYMENT_METHOD_LIST => 'https://www.paysera.com/payment-methods/',
             WebToPay_Routes::ROUTE_SMS_ANSWER => 'https://bank.paysera.com/psms/respond/',
+            WebToPay_Routes::ROUTE_CALLBACK_SIGNING_KEYS => 'https://www.paysera.com/download/callback-signing-keys.json',
         ],
         self::SANDBOX => [
             WebToPay_Routes::ROUTE_PUBLIC_KEY => 'https://sandbox.paysera.com/download/public.key',
             WebToPay_Routes::ROUTE_PAYMENT => 'https://sandbox.paysera.com/pay/',
             WebToPay_Routes::ROUTE_PAYMENT_METHOD_LIST => 'https://sandbox.paysera.com/payment-methods/',
             WebToPay_Routes::ROUTE_SMS_ANSWER => 'https://sandbox.paysera.com/psms/respond/',
+            WebToPay_Routes::ROUTE_CALLBACK_SIGNING_KEYS => 'https://sandbox.paysera.com/download/callback-signing-keys.json',
         ],
     ];
 

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 // @codeCoverageIgnoreStart
 if (!class_exists('WebToPay')) {
+    include(dirname(__FILE__) . '/WebToPay/Config/Provider/EnvReader.php');
     include(dirname(__FILE__) . '/WebToPay/Config/Routes.php');
     include(dirname(__FILE__) . '/WebToPay/Config/Config.php');
     include(dirname(__FILE__) . '/WebToPay.php');
@@ -12,7 +13,8 @@ if (!class_exists('WebToPay')) {
     include(dirname(__FILE__) . '/WebToPay/Exception/Validation.php');
     include(dirname(__FILE__) . '/WebToPay/Sign/SignCheckerInterface.php');
     include(dirname(__FILE__) . '/WebToPay/Sign/SS1SignChecker.php');
-    include(dirname(__FILE__) . '/WebToPay/Sign/SS2SignChecker.php');
+    include(dirname(__FILE__) . '/WebToPay/Sign/SSOpenSslSignChecker.php');
+    include(dirname(__FILE__) . '/WebToPay/Sign/SS4SignChecker.php');
     include(dirname(__FILE__) . '/WebToPay/CallbackValidator.php');
     include(dirname(__FILE__) . '/WebToPay/Factory.php');
     include(dirname(__FILE__) . '/WebToPay/Functions.php');

@@ -1,5 +1,32 @@
 Version history
 ===============
+Version 4.0.0 - unreleased
+
+**Breaking changes – read before you update**
+
+- PHP 7.4 or later, OpenSSL, and JSON are required. A signed callback now needs a valid `ss4` and `ss4_kid`. Encrypted callbacks rely on the project password alone. Keep it secret.
+- Prepare every integration on the project for ss4 before the first live 4.0 request or setting change. A signed live request can mark the project automatically. Test a new order with `test=1` on production. A repeat request omits `test` and can mark the project. Restore the previous *Allow test payments* setting after testing. Save *Used documentation version* as 4.0, then activate all prepared handlers immediately. Check for full or partial refunds before repeating a payment confirmation in *Received payments*. A late status 1 alone is insufficient for fulfilment. Reconcile missed SMS messages separately against Paysera records. See [Callback signatures](README.md#callback-signatures).
+- Legacy signatures can stop before the planned 30 June 2027 cutoff. While enabled, signed requests from 1.6 get ss1 and ss2 on callbacks, plus ss3 from 1.9. Keep an ss4 handler if you roll back the shop. Lowering the setting alone cannot guarantee legacy delivery.
+- Refunds (status 5) use the same signature rules as payments. Record the refund separately. Only status 1 confirms payment.
+- Fixed `src/includes.php`. The payment method cache keeps only the last populated list by URL. A null currency defaults to EUR. Invalid payment XML now raises `E_SERVICE` instead of code 0 and the message includes the URL.
+- `WebToPay_Factory` no longer has the protected `$signer` and `$callbackValidator` properties. Override `getSigner()` to supply a checker. Call `getCallbackValidator()` for each callback. It returns a new validator with the current keys. Reusing an old validator keeps the old list. Switching environments resets dependent services. Set `callbackSigningKeys` for custom routes. The legacy `publicKey` route no longer supplies callback keys.
+- `WebToPay_WebClient::request()` is now private. Override `get()` for ordinary requests or `getKeyMaterial()` for keys. `openSocket()` and `getContentFromSocket()` remain protected. The connection and `Host` header now use the configured port. The client refuses a response with an incorrect `Content-Length`.
+- `getKeyMaterial()` requires HTTPS and HTTP 200. Its time budgets are 5 seconds to connect and 10 seconds total. Payment method and SMS requests through `get()` allow 30 seconds to connect and 60 seconds total. DNS lookup can exceed the connection timeout and TLS setup can add time. An SMS timeout leaves delivery uncertain. Check delivery before retrying.
+- Transport errors now raise `E_SERVICE`. An unknown signing key ID raises `E_UNKNOWN_KEY_ID`.
+- Encrypted callbacks accept `null` or empty strings for absent signature fields. Failed decryption raises `WebToPay_Exception_Callback` with code `E_DECRYPTION`.
+- Repeat requests preserve string order IDs, including leading zeros. Subclasses overriding `buildRepeatRequest()` or `buildRepeatRequestUrlFromOrderId()` need to accept both strings and integers. `WebToPay::smsAnswer()` also accepts an integer written as a decimal string, such as `'123'`. Invalid ID types raise `WebToPay_Exception_Validation`.
+- The client stops reading once the complete `Content-Length` arrives. Connection errors include TLS diagnostics. SMS logs now show the ID, error code, and failure category. They omit message text and server responses.
+- Directly constructed validators require a nonempty project password to decrypt callbacks. PHP 8.2 and later hide payment request arrays in exception traces from the static request methods.
+- A failed download or a remote list without usable keys raises `WebToPayException::E_SERVICE`. An empty list never enables legacy signatures. Invalid or duplicate entries do not prevent verification with another valid key.
+
+### Release order for maintainers
+
+1. Before merging or tagging, verify that ordinary merchants can select and save documentation version 4.0 in production. Notify affected projects about the setting, shared projects, and status 5 refunds. Confirm that affected 1.x users received the separate warning about automatic Composer upgrades. Version 3.1.8 is already available for 3.x users. It requires HTTPS for legacy public key downloads and cannot verify ss4.
+2. For the first key, enable signing on every sender before publishing. Verify both production and sandbox return HTTP 200 with a usable list. Verify a real signed test callback against each environment's list and monitor both URLs for outages, unusable keys and duplicate IDs before merging or tagging.
+3. Check that `WebToPay.php` matches `src` with `php check-bundle.php`. Date this entry at release, tag 4.0.0 and verify the version on Packagist. Keep the 0.2.x checkout SDK facade on libwebtopay 3.x until dependent plugins pass both `ss4` and `ss4_kid`.
+4. Keep signing and both lists available during rollback. Restore the last working signer and matching public keys on every sender. Reload long-running workers and verify real callbacks against both lists. Emptying a list or restoring only legacy signatures breaks these clients. For later rotations, publish the next key before using it and retain the previous key during the transition.
+5. Send the legacy signature retirement notice once 4.0.0 and 1.10.0 are on Packagist and the live signing key is available. Verify migration before retiring legacy signatures. After retirement 3.x and 1.8.1 cannot validate signed callbacks.
+
 Version 3.1.8 - 2026-12-12
     * Security: download the callback public key only over https. A public key route with the http scheme, with no scheme (`//host/...`) or with no host is refused with WebToPay_Exception_Configuration before any connection is made
     * Security: accept the downloaded public key only from an HTTP 200 answer, and only when it is a PEM block that parses as a public key; otherwise WebToPayException is thrown

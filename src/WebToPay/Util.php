@@ -28,12 +28,15 @@ class WebToPay_Util
         return strtr(base64_encode($text), '+/', '-_');
     }
 
-    /**
-     * Decrypts string with aes-256-gcm algorithm
-     */
-    public function decryptGCM(string $stringToDecrypt, string $key): ?string
-    {
+    public function decryptGCM(
+        string $stringToDecrypt,
+        #[\SensitiveParameter]
+        string $key
+    ): ?string {
         $ivLength = (int) openssl_cipher_iv_length(self::GCM_CIPHER);
+        if (strlen($stringToDecrypt) < $ivLength + self::GCM_AUTH_KEY_LENGTH) {
+            return null;
+        }
         $iv = substr($stringToDecrypt, 0, $ivLength);
         $ciphertext = substr($stringToDecrypt, $ivLength, -self::GCM_AUTH_KEY_LENGTH);
         $tag = substr($stringToDecrypt, -self::GCM_AUTH_KEY_LENGTH);

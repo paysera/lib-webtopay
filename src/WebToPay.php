@@ -22,7 +22,7 @@ declare(strict_types=1);
  * @package    WebToPay
  * @author     EVP International
  * @license    http://www.gnu.org/licenses/lgpl.html
- * @version    3.1.5
+ * @version    4.0.0
  * @link       http://www.webtopay.com/
  */
 
@@ -34,7 +34,7 @@ class WebToPay
     /**
      * WebToPay Library version.
      */
-    public const VERSION = '3.1.8';
+    public const VERSION = '4.0.0';
 
     /**
      * Server URL where all requests should go.
@@ -82,8 +82,10 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function buildRequest(array $data): array
-    {
+    public static function buildRequest(
+        #[\SensitiveParameter]
+        array $data
+    ): array {
         self::checkRequiredParameters($data);
 
         $password = $data['sign_password'];
@@ -113,8 +115,11 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function redirectToPayment(array $data, bool $exit = false): void
-    {
+    public static function redirectToPayment(
+        #[\SensitiveParameter]
+        array $data,
+        bool $exit = false
+    ): void {
         self::checkRequiredParameters($data);
 
         $password = $data['sign_password'];
@@ -164,8 +169,10 @@ class WebToPay
      *
      * @throws WebToPayException on data validation error
      */
-    public static function buildRepeatRequest(array $data): array
-    {
+    public static function buildRepeatRequest(
+        #[\SensitiveParameter]
+        array $data
+    ): array {
         if (!isset($data['sign_password']) || !isset($data['projectid']) || !isset($data['orderid'])) {
             throw new WebToPayException('sign_password, projectid or orderid is not provided');
         }
@@ -200,9 +207,7 @@ class WebToPay
     }
 
     /**
-     * Parses request (query) data and validates its signature.
-     *
-     * @param array<string, string> $query usually $_GET
+     * @param array<string, mixed> $query
      * @param int|null $projectId
      * @param string|null $password
      *
@@ -212,8 +217,19 @@ class WebToPay
      * @throws WebToPay_Exception_Callback
      * @throws WebToPay_Exception_Configuration
      */
-    public static function validateAndParseData(array $query, ?int $projectId, ?string $password): array
-    {
+    public static function validateAndParseData(
+        array $query,
+        ?int $projectId,
+        #[\SensitiveParameter]
+        ?string $password
+    ): array {
+        WebToPay_CallbackValidator::validateRequestFields($query);
+        if (
+            WebToPay_CallbackValidator::hasSignatureField($query)
+            && WebToPay_Sign_SS4SignChecker::decodeSignature($query, new WebToPay_Util()) === ''
+        ) {
+            throw new WebToPay_Exception_Callback('Invalid callback field: ss4');
+        }
         $factory = new WebToPay_Factory(
             [
                 WebToPay_Config::PARAM_PROJECT_ID => $projectId,
@@ -236,28 +252,41 @@ class WebToPay
      * @deprecated
      * @codeCoverageIgnore
      */
-    public static function smsAnswer(array $userData): void
-    {
+    public static function smsAnswer(
+        #[\SensitiveParameter]
+        array $userData
+    ): void {
         if (!isset($userData['id']) || !isset($userData['msg']) || !isset($userData['sign_password'])) {
             throw new WebToPay_Exception_Validation('id, msg and sign_password are required');
         }
 
         $smsId = $userData['id'];
+        if (is_string($smsId) && (string) (int) $smsId === $smsId) {
+            $smsId = (int) $smsId;
+        }
+        if (!is_int($smsId)) {
+            throw new WebToPay_Exception_Validation('Invalid SMS ID', WebToPayException::E_INVALID, 'id');
+        }
         $text = $userData['msg'];
         $password = $userData['sign_password'];
         $logFile = $userData['log'] ?? null;
+        $logEntry = 'SMS ANSWER id=' . rawurlencode((string) $smsId);
 
         try {
             $factory = new WebToPay_Factory([WebToPay_Config::PARAM_PASSWORD => $password]);
             $factory->getSmsAnswerSender()->sendAnswer($smsId, $text);
 
             if ($logFile) {
-                self::log('OK', 'SMS ANSWER ' . $smsId . ' ' . $text, $logFile);
+                self::log('OK', $logEntry, $logFile);
             }
 
         } catch (WebToPayException $e) {
             if ($logFile) {
-                self::log('ERR', 'SMS ANSWER ' . $e, $logFile);
+                $reason = [
+                    WebToPayException::E_SMS_ANSWER => 'SMS service rejected the answer',
+                    WebToPayException::E_SERVICE => 'SMS request failed, delivery unknown',
+                ][$e->getCode()] ?? 'SMS answer failed';
+                self::log('ERR', $logEntry . ' ' . get_class($e) . ' ' . $e->getCode() . ' ' . $reason, $logFile);
             }
             throw $e;
         }
@@ -316,8 +345,10 @@ class WebToPay
      *
      * @throws WebToPayException
      */
-    protected static function checkRequiredParameters(array $data): void
-    {
+    protected static function checkRequiredParameters(
+        #[\SensitiveParameter]
+        array $data
+    ): void {
         if (!isset($data['sign_password']) || !isset($data['projectid'])) {
             throw new WebToPayException('sign_password or projectid is not provided');
         }

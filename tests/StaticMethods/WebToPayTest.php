@@ -125,8 +125,8 @@ class StaticMethods_WebToPayCase extends AbstractTestCase
     {
         $request = [
             'data' => 'encodedData',
-            'ss1' => md5('encodedDatasecret'),
-            'ss2' => 'bad-ss2',
+            'ss4' => 'c2ln',
+            'ss4_kid' => 'active',
         ];
 
         $callbackValidatorMock = $this->createMock(WebToPay_CallbackValidator::class);
@@ -139,6 +139,58 @@ class StaticMethods_WebToPayCase extends AbstractTestCase
             ->andReturn($callbackValidatorMock);
 
         WebToPay::validateAndParseData($request, 123, 'password');
+    }
+
+    public function testSmsAnswerAcceptsADecimalStringId(): void
+    {
+        $sender = $this->createMock(WebToPay_SmsAnswerSender::class);
+        $sender->expects($this->once())->method('sendAnswer')->with($this->identicalTo(123), 'text');
+        $this->factoryMock->shouldReceive('getSmsAnswerSender')->once()->andReturn($sender);
+        /** @phpstan-ignore-next-line */
+        WebToPay::smsAnswer(['id' => '123', 'msg' => 'text', 'sign_password' => 'secret']);
+    }
+
+    public function testInvalidSmsIdsFailBeforeSending(): void
+    {
+        $this->factoryMock->shouldNotReceive('getSmsAnswerSender');
+        foreach (['', '12x', '1e3', (string) PHP_INT_MAX . '0', ['id']] as $id) {
+            try {
+                /** @phpstan-ignore-next-line */
+                WebToPay::smsAnswer(['id' => $id, 'msg' => 'text', 'sign_password' => 'secret']);
+                $this->fail('Invalid SMS ID was accepted');
+            } catch (WebToPay_Exception_Validation $exception) {
+                $this->assertSame(WebToPayException::E_INVALID, $exception->getCode());
+            }
+        }
+    }
+
+    public function testSmsFailureLogsTheReasonWithoutTheResponseOrMessage(): void
+    {
+        $log = tempnam(sys_get_temp_dir(), 'webtopay');
+        $sender = $this->createMock(WebToPay_SmsAnswerSender::class);
+        $sender->method('sendAnswer')->willThrowException(
+            new WebToPayException('Error: private response', WebToPayException::E_SMS_ANSWER)
+        );
+        $this->factoryMock->shouldReceive('getSmsAnswerSender')->once()->andReturn($sender);
+        try {
+            /** @phpstan-ignore-next-line */
+            WebToPay::smsAnswer(['id' => 42, 'msg' => 'private text', 'sign_password' => 'private key', 'log' => $log]);
+            $this->fail('Expected an SMS failure');
+        } catch (WebToPayException $e) {
+            $entry = file_get_contents($log);
+            $this->assertStringContainsString('SMS ANSWER id=42', $entry);
+            $this->assertStringContainsString('SMS service rejected the answer', $entry);
+            $this->assertStringNotContainsString('private', $entry);
+        } finally {
+            unlink($log);
+        }
+    }
+
+    public function testInvalidSignatureIsRefusedBeforeLoadingKeys(): void
+    {
+        $this->factoryMock->shouldNotReceive('getCallbackValidator');
+        $this->expectException(WebToPay_Exception_Callback::class);
+        WebToPay::validateAndParseData(['data' => 'data', 'ss4' => '!', 'ss4_kid' => 'key'], 123, 'secret');
     }
 
     public function getDataForTestingGetPaymentMethodList(): iterable

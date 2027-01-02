@@ -7,6 +7,8 @@ declare(strict_types=1);
  */
 class WebToPay_CallbackValidator
 {
+    private const SIGNATURE_FIELDS = ['ss1', 'ss2', 'ss3', 'ss4', 'ss4_kid'];
+
     protected WebToPay_Sign_SignCheckerInterface $signer;
 
     protected WebToPay_Util $util;
@@ -27,6 +29,7 @@ class WebToPay_CallbackValidator
         int $projectId,
         WebToPay_Sign_SignCheckerInterface $signer,
         WebToPay_Util $util,
+        #[\SensitiveParameter]
         ?string $password = null
     ) {
         $this->signer = $signer;
@@ -36,25 +39,33 @@ class WebToPay_CallbackValidator
     }
 
     /**
-     * Parses callback parameters from query parameters and checks if sign is correct.
-     * Request has parameter "data", which is signed and holds all callback parameters
-     *
-     * @param array<string, string> $requestData
-     *
-     * @return array<string, string> Parsed callback parameters
-     *
+     * @param array<string, mixed> $requestData
+     * @throws WebToPay_Exception_Callback
+     */
+    public static function validateRequestFields(array $requestData): void
+    {
+        if (!isset($requestData['data'])) {
+            throw new WebToPay_Exception_Callback('"data" parameter not found');
+        }
+        foreach (['data', ...self::SIGNATURE_FIELDS] as $field) {
+            if (isset($requestData[$field]) && !is_string($requestData[$field])) {
+                throw new WebToPay_Exception_Callback('Invalid callback field: ' . $field);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $requestData
+     * @return array<string, string>
      * @throws WebToPayException
      * @throws WebToPay_Exception_Callback
      */
     public function validateAndParseData(array $requestData): array
     {
-        if (!isset($requestData['data'])) {
-            throw new WebToPay_Exception_Callback('"data" parameter not found');
-        }
-
+        self::validateRequestFields($requestData);
         $data = $requestData['data'];
 
-        if (isset($requestData['ss1']) || isset($requestData['ss2']) || isset($requestData['ss3'])) {
+        if (self::hasSignatureField($requestData)) {
             if (!$this->signer->checkSign($requestData)) {
                 throw new WebToPay_Exception_Callback(
                     sprintf(
@@ -66,7 +77,7 @@ class WebToPay_CallbackValidator
 
             $queryString = $this->util->decodeSafeUrlBase64($data);
         } else {
-            if (null === $this->password) {
+            if ($this->password === null || $this->password === '') {
                 throw new WebToPay_Exception_Configuration('You have to provide project password');
             }
 
@@ -76,7 +87,10 @@ class WebToPay_CallbackValidator
             );
 
             if (null === $queryString) {
-                throw new WebToPay_Exception_Callback('Callback data decryption failed');
+                throw new WebToPay_Exception_Callback(
+                    'Callback data decryption failed. No signature fields received. For signed callbacks forward ss4 and ss4_kid.',
+                    WebToPayException::E_DECRYPTION
+                );
             }
         }
         $request = $this->util->parseHttpQuery($queryString);
@@ -105,6 +119,20 @@ class WebToPay_CallbackValidator
         }
 
         return $request;
+    }
+
+    /**
+     * @param array<string, mixed> $requestData
+     */
+    public static function hasSignatureField(array $requestData): bool
+    {
+        foreach (self::SIGNATURE_FIELDS as $field) {
+            if (isset($requestData[$field]) && $requestData[$field] !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

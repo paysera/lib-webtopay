@@ -100,6 +100,12 @@ class WebToPay_UtilTest extends TestCase
         );
     }
 
+    public function testTruncatedCiphertextIsRefused(): void
+    {
+        $minimumLength = openssl_cipher_iv_length(WebToPay_Util::GCM_CIPHER) + WebToPay_Util::GCM_AUTH_KEY_LENGTH;
+        $this->assertNull($this->util->decryptGCM(str_repeat('x', $minimumLength - 1), 'key'));
+    }
+
     public function testDecryptGCMFailed()
     {
         $dataString = http_build_query(

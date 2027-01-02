@@ -13,8 +13,6 @@ class WebToPay_PaymentMethodListProvider
     protected WebToPay_WebClient $webClient;
 
     /**
-     * Holds constructed method lists by currency
-     *
      * @var WebToPay_PaymentMethodList[]
      */
     protected array $methodListCache = [];
@@ -44,28 +42,31 @@ class WebToPay_PaymentMethodListProvider
     }
 
     /**
-     * Gets payment method list for specified currency
-     *
      * @throws WebToPayException
      */
     public function getPaymentMethodList(?float $amount, ?string $currency): WebToPay_PaymentMethodList
     {
-        if (!isset($this->methodListCache[$currency])) {
-            $xmlAsString = $this->webClient->get(
-                $this->urlBuilder->buildForPaymentsMethodList($this->projectId, (string) $amount, $currency)
-            );
-            $useInternalErrors = libxml_use_internal_errors(false);
-            $rootNode = simplexml_load_string($xmlAsString);
-            libxml_clear_errors();
-            libxml_use_internal_errors($useInternalErrors);
-            if (!$rootNode) {
-                throw new WebToPayException('Unable to load XML from remote server');
-            }
-            $methodList = new WebToPay_PaymentMethodList($this->projectId, $currency);
-            $methodList->fromXmlNode($rootNode);
-            $this->methodListCache[$currency] = $methodList;
+        $currency ??= 'EUR';
+        $url = $this->urlBuilder->buildForPaymentsMethodList($this->projectId, (string) $amount, $currency);
+        if (isset($this->methodListCache[$url])) {
+            return $this->methodListCache[$url];
         }
 
-        return $this->methodListCache[$currency];
+        $rootNode = simplexml_load_string(
+            $this->webClient->get($url),
+            SimpleXMLElement::class,
+            LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING
+        );
+        if ($rootNode === false || $rootNode->getName() !== 'payment_types_document') {
+            throw new WebToPayException('Unable to load XML from remote server ' . $url, WebToPayException::E_SERVICE);
+        }
+
+        $methodList = new WebToPay_PaymentMethodList($this->projectId, $currency);
+        $methodList->fromXmlNode($rootNode);
+        if ($methodList->getCountries() !== []) {
+            $this->methodListCache = [$url => $methodList];
+        }
+
+        return $methodList;
     }
 }
